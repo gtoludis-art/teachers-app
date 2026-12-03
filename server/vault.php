@@ -6,13 +6,14 @@
  * Ο server δεν έχει ποτέ το κλειδί και δεν μπορεί να διαβάσει τίποτα· απλώς το φυλάει
  * και κρατά αριθμό έκδοσης (rev) ώστε δύο συσκευές να μη σβήνουν η μία τις αλλαγές της άλλης.
  *
- * Χρήση μέσα στο app.php, ΜΕΤΑ τον έλεγχο του X-Pyli-Token (όπου είναι γνωστός ο χρήστης):
+ * Χρήση μέσα στο api/app.php, πριν το τελικό «Άγνωστη ενέργεια»:
  *
- *   case 'vault':
- *   case 'vault_delete':
+ *   if ($a === 'vault' || $a === 'vault_delete') {
+ *       $row = auth_token();
  *       require_once __DIR__ . '/vault.php';
- *       pyli_vault($pdo, (int)$user['id'], $a);   // $pdo, $user, $a: όπως λέγονται στο app.php
+ *       pyli_vault(db(), (int)$row['id'], $a);
  *       exit;
+ *   }
  *
  * Ενέργειες:
  *   GET  ?a=vault         → { rev, data|null, updated_at, device }
