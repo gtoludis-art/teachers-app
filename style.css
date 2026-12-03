@@ -272,3 +272,11 @@ dialog.pick { border: 1px solid var(--line); border-radius: 12px; background: va
 dialog.pick::backdrop { background: rgba(0,0,0,.4); }
 dialog.pick .list { display: grid; gap: .4rem; }
 dialog.pick .list button { text-align: left; }
+.wx-main { display: flex; gap: .8rem; align-items: center; }
+.wx-ic { font-size: 2.6rem; line-height: 1; }
+.wx-t { font-size: 1.6rem; }
+.wx-hrs { display: flex; gap: .3rem; overflow-x: auto; margin-top: .7rem; }
+.wx-hrs span { display: flex; flex-direction: column; align-items: center; min-width: 3.4rem; padding: .3rem .2rem; border: 1px solid var(--line); border-radius: 10px; font-size: 1.05rem; }
+.wx-hrs small { font-size: .72rem; color: var(--muted); }
+.wx-hrs b { font-size: .9rem; }
+.tiny { font-size: .7rem; margin: .5rem 0 0; }

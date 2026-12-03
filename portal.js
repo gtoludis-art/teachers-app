@@ -97,6 +97,40 @@ export function matchCourse(S, hr) {
 }
 export const rememberMatch = (S, hr, courseId) => { portalOf(S).map[norm(hr.subject) + '|' + norm(hr.secs)] = courseId; };
 
+/* ---------- καιρός (από την Πύλη· πηγή Open-Meteo) ---------- */
+const WMO = [[0, '☀️', 'Αίθριος'], [1, '🌤', 'Κυρίως αίθριος'], [2, '⛅', 'Λίγα σύννεφα'], [3, '☁️', 'Συννεφιά'], [45, '🌫', 'Ομίχλη'], [48, '🌫', 'Παγωμένη ομίχλη'],
+  [51, '🌦', 'Ψιχάλα'], [55, '🌧', 'Ψιχάλα'], [56, '🌧', 'Παγωμένη ψιχάλα'], [61, '🌦', 'Ασθενής βροχή'], [63, '🌧', 'Βροχή'], [65, '🌧', 'Ισχυρή βροχή'],
+  [66, '🌧', 'Παγωμένη βροχή'], [71, '🌨', 'Ασθενής χιονόπτωση'], [73, '🌨', 'Χιονόπτωση'], [75, '❄️', 'Ισχυρή χιονόπτωση'], [77, '🌨', 'Χιονόνερο'],
+  [80, '🌦', 'Μπόρες'], [82, '⛈', 'Ισχυρές μπόρες'], [85, '🌨', 'Χιονοπτώσεις'], [86, '❄️', 'Ισχυρές χιονοπτώσεις'], [95, '⛈', 'Καταιγίδα'], [99, '⛈', 'Καταιγίδα με χαλάζι']];
+const wmo = c => { let r = WMO[0]; for (const x of WMO) if (c >= x[0]) r = x; return { icon: r[1], text: r[2] }; };
+function wxAlerts(d) {
+  const a = [];
+  if (!d) return a;
+  if (d.code >= 95) a.push('Καταιγίδα');
+  if ((d.code >= 71 && d.code <= 77) || d.code >= 85 && d.code <= 86) a.push('Χιόνι');
+  if (d.code === 56 || d.code === 57 || d.code === 66 || d.code === 67 || d.min <= -2) a.push('Πιθανός παγετός');
+  if (d.wind >= 50) a.push(`Ισχυροί άνεμοι (${d.wind} km/h)`);
+  return a;
+}
+function weatherCard(W, dayD) {
+  if (!W?.days?.length) return '';
+  const day = W.days.find(x => x.d === dayD);
+  if (!day) return '';
+  const isNow = dayD === today() && W.now;
+  const w = wmo(isNow ? W.now.code : day.code);
+  const hrs = (W.hours || []).filter(x => x.d === dayD);
+  const al = wxAlerts(day);
+  return `<div class="card wx">
+    <div class="wx-main"><span class="wx-ic" aria-hidden="true">${w.icon}</span>
+      <div>${isNow ? `<b class="wx-t">${W.now.t}°</b> <span class="muted small">αίσθηση ${W.now.feels}°</span><br>` : ''}
+        <span>${h(w.text)} · ${day.min}° / ${day.max}°${day.pp ? ` · βροχή ${day.pp}%` : ''}</span>
+        <div class="muted small">${h(W.place || '')}${day.wind ? ` · άνεμος έως ${day.wind} km/h` : ''}</div></div></div>
+    ${hrs.length ? `<div class="wx-hrs">${hrs.map(x => `<span><small>${String(x.h).padStart(2, '0')}:00</small>${wmo(x.code).icon}<b>${x.t}°</b>${x.pp >= 20 ? `<small>${x.pp}%</small>` : ''}</span>`).join('')}</div>` : ''}
+    ${al.length ? `<p class="warn small">⚠ ${h(al.join(' · '))}. Για κλείσιμο σχολείων αποφασίζουν οι αρμόδιες αρχές.</p>` : ''}
+    <p class="muted tiny">Πρόγνωση: Open-Meteo · ${W.at ? new Date(W.at).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit' }) : ''}</p>
+  </div>`;
+}
+
 /* ---------- οθόνη «Σήμερα» ---------- */
 const WD = d => dayName(d).slice(0, 3);
 
@@ -146,6 +180,7 @@ export function viewToday(ctx) {
         </li>`; }).join('')}</ul>`}
       ${day?.duty?.length ? `<p class="small">🛡 Εφημερία: ${day.duty.map(x => `${x.after === 0 ? 'πριν την 1η' : 'μετά την ' + x.after + 'η'} · <b>${h(x.pos)}</b>`).join(' · ')}</p>` : ''}
     </div>
+    ${day ? weatherCard(D?.weather, day.d) : ''}
     ${exWeek.length ? `<div class="card"><h2>Διαγωνίσματα της εβδομάδας</h2><ul class="plain">${exWeek.map(e => `
       <li>${WD(e.d)} ${fmtDate(e.d).slice(0, 5)}${e.period ? ` · ${e.period}η` : ''} · <b>${h(e.secs)}</b> ${h(e.subject)} <span class="muted small">${e.kind === 'test' ? 'τεστ' : 'διαγώνισμα'}${e.note ? ' · ' + h(e.note) : ''}</span></li>`).join('')}</ul></div>` : ''}
     <div class="card"><h2>Ανακοινώσεις</h2>
