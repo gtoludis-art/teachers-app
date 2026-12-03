@@ -166,3 +166,5 @@ h1.brand small { font-size: .85rem; margin-top: .2rem; }
 .brand b { white-space: nowrap; }
 .top .who { min-width: 0; text-align: right; }
 @media (max-width: 420px) { .top .who { display: none; } .top .brand + button, .top button#lock { margin-left: auto; } }
+button.wide { width: 100%; }
+.center { text-align: center; }

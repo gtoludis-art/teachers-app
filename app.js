@@ -84,15 +84,24 @@ function screenSetup() {
   $('#restore').onclick = () => restoreFlow(true);
 }
 
-function screenUnlock() {
+async function screenUnlock() {
+  const bio = await store.bioEnrolled();
   $('#app').innerHTML = `
     <div class="card narrow">
       <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
+      ${bio ? '<p><button class="primary wide" id="bio">🔓 Άνοιγμα με Face ID / δακτυλικό</button></p><p class="muted small center">ή με τον κωδικό:</p>' : ''}
       <form id="f">
-        <label>Κωδικός <input name="p" type="password" required autofocus autocomplete="current-password"></label>
-        <button class="primary">Άνοιγμα</button>
+        <label>Κωδικός <input name="p" type="password" required ${bio ? '' : 'autofocus'} autocomplete="current-password"></label>
+        <button class="${bio ? '' : 'primary'}">Άνοιγμα</button>
       </form>
     </div>`;
+  if (bio) $('#bio').onclick = async () => {
+    try {
+      S = migrate(await store.bioUnlock());
+      if (!S.courses.length) UI.view = 'classes';
+      render();
+    } catch (err) { toast(err.message, 'err'); }
+  };
   $('#f').onsubmit = async e => {
     e.preventDefault();
     try {
@@ -599,6 +608,10 @@ function viewSettings() {
       </form>
     </div>
     <div class="card">
+      <h2>Face ID / δακτυλικό</h2>
+      <div id="bioBox" class="small muted">…</div>
+    </div>
+    <div class="card">
       <h2>Αλλαγή κωδικού</h2>
       <p class="muted small">Π.χ. αν αλλάξατε κωδικό στην Πύλη και θέλετε να είναι ίδιος. Τα παλιά αντίγραφα ασφαλείας ανοίγουν με τον κωδικό που είχαν όταν φτιάχτηκαν.</p>
       <form id="pw">
@@ -633,11 +646,29 @@ function viewSettings() {
     S.settings.endA = `${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
     await persist(); toast('Αποθηκεύτηκε.'); render();
   };
+  (async () => {
+    const box = $('#bioBox'); if (!box) return;
+    const on = await store.bioEnrolled();
+    if (on) {
+      box.innerHTML = `<p><span class="okc">✓ Ενεργό σε αυτή τη συσκευή.</span> Η εφαρμογή ανοίγει με Face ID ή δακτυλικό· ο κωδικός δουλεύει πάντα.</p>
+        <button id="bioOff">Απενεργοποίηση</button>`;
+      $('#bioOff').onclick = async () => { await store.bioDisable(); toast('Απενεργοποιήθηκε.'); render(); };
+    } else if (!store.bioSupported()) {
+      box.innerHTML = '<p>Αυτός ο browser δεν υποστηρίζει βιομετρικά.</p>';
+    } else {
+      box.innerHTML = `<p>Ανοίξτε την εφαρμογή με Face ID ή δακτυλικό αντί για τον κωδικό, <b>σε αυτή τη συσκευή</b>. Ο κωδικός θα δουλεύει πάντα.</p>
+        <button class="primary" id="bioOn">Ενεργοποίηση</button>`;
+      $('#bioOn').onclick = async () => {
+        try { await store.bioEnroll(S.teacher.name); toast('Ενεργοποιήθηκε.'); render(); }
+        catch (err) { toast(err.message, 'err'); }
+      };
+    }
+  })();
   $('#pw').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
     if (f.get('p1') !== f.get('p2')) return toast('Οι νέοι κωδικοί δεν ταιριάζουν.', 'err');
-    try { await store.changePassword(String(f.get('old')), String(f.get('p1')), S); e.target.reset(); toast('Ο κωδικός άλλαξε.'); }
+    try { const hadBio = await store.bioEnrolled(); await store.changePassword(String(f.get('old')), String(f.get('p1')), S); e.target.reset(); toast('Ο κωδικός άλλαξε.' + (hadBio ? ' Ενεργοποιήστε ξανά το Face ID/δακτυλικό.' : '')); render(); }
     catch (err) { toast(err.message, 'err'); }
   };
   $('#ax').onsubmit = e => {
