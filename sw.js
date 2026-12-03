@@ -1,7 +1,7 @@
 // Service worker: κρατά τα αρχεία της εφαρμογής για χρήση χωρίς internet.
 // Δεν αγγίζει ποτέ δεδομένα μαθητών (αυτά είναι στο IndexedDB, κρυπτογραφημένα).
-const VERSION = 'v0.3.1';
-const FILES = ['./', 'index.html', 'app.js', 'store.js', 'util.js', 'xls.js', 'merge.html', 'merge.js', 'vendor/xlsx.full.min.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const VERSION = 'v0.4.0';
+const FILES = ['./', 'index.html', 'app.js', 'store.js', 'util.js', 'xls.js', 'merge.html', 'merge.js', 'quiz.js', 'quizui.js', 'vendor/xlsx.full.min.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

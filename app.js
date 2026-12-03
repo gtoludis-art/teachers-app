@@ -1,6 +1,7 @@
 import { store } from './store.js';
 import { $, $$, h, uid, upper, fullName, byName, today, fmtDate, dayName, periodOf, PERIODS, inWords, avg, fmt1, toast, download, pickFile } from './util.js';
 import { parseStudentList, parseGradeTemplate, fillGradeTemplate, buildAbsencesXls } from './xls.js';
+import { quizSection, stopCamera } from './quizui.js';
 
 /* ================= δεδομένα ================= */
 const EMPTY = () => ({
@@ -106,6 +107,7 @@ function screenUnlock() {
 const TABS = { roll: 'Απουσίες', tests: 'Διαγωνίσματα', grades: 'Βαθμοί', classes: 'Τμήματα & μαθήματα', settings: 'Ρυθμίσεις' };
 
 function render() {
+  stopCamera();
   if (!store.isOpen() || !S) return store.exists().then(x => x ? screenUnlock() : screenSetup());
   $('#app').innerHTML = `
     <header class="top">
@@ -273,14 +275,15 @@ function viewTest(c, t, pick) {
         <label>Ημερομηνία <input type="date" name="date" value="${t.date}"></label>
         <label class="grow">Τίτλος <input name="title" value="${h(t.title)}"></label>
       </form>
-      <p class="muted small">Βαθμός 0–20 (επιτρέπεται δεκαδικός, π.χ. 15,5) ή <b>Α</b> για απών. Αποθηκεύεται αυτόματα.</p>
+      <p class="muted small">Βαθμός 0–20 (επιτρέπεται δεκαδικός, π.χ. 15,5) ή <b>Α</b> για απών. Αποθηκεύεται αυτόματα.${t.quiz ? ' Οι βαθμοί από σαρωμένα φύλλα μπαίνουν εδώ μόνοι τους (σε κλίμακα 20).' : ''}</p>
       <table class="grid marks"><thead><tr><th>#</th><th>Μαθητής</th><th class="num">Βαθμός</th></tr></thead><tbody>
         ${list.map((s, i) => `<tr><td>${i + 1}</td><td>${h(fullName(s))}</td>
           <td class="num"><input class="mark" data-am="${s.am}" value="${h(String(val(t.marks[s.am])).replace('.', ','))}" inputmode="decimal" autocomplete="off" aria-label="Βαθμός ${h(fullName(s))}"></td></tr>`).join('')}
       </tbody></table>
       <p id="tSum" class="small"></p>
       <p class="danger-zone"><button class="danger" id="del">Διαγραφή διαγωνίσματος</button></p>
-    </div>`;
+    </div>
+    <div id="qz"></div>`;
   bindCoursePicker();
   const sum = () => {
     const v = Object.values(t.marks), nums = v.filter(m => typeof m === 'number');
@@ -289,6 +292,8 @@ function viewTest(c, t, pick) {
       (absent.length ? ` · <span class="warnc">Απόντες (επαναληπτικό): ${h(absent.join(', '))}</span>` : '');
   };
   sum();
+  quizSection({ S, t, c, list, secName: c.secs.map(id => sec(id)?.name).join(', '), persist, rerender: render,
+    onMarks: () => { $$('.mark').forEach(inp => { const m = t.marks[inp.dataset.am]; inp.value = m == null ? '' : (m === 'A' ? 'Α' : String(m).replace('.', ',')); }); sum(); } });
   $('#back').onclick = () => { UI.testId = null; render(); };
   $('#meta').onchange = async e => { t[e.target.name] = e.target.value.trim(); await persist(); };
   $$('.mark').forEach(inp => {
@@ -307,7 +312,9 @@ function viewTest(c, t, pick) {
   });
   $('#del').onclick = async () => {
     if (!confirm('Διαγραφή του διαγωνίσματος και των βαθμών του;')) return;
-    S.tests = S.tests.filter(x => x.id !== t.id); UI.testId = null; await persist(); render();
+    S.tests = S.tests.filter(x => x.id !== t.id);
+    for (const [id, s] of Object.entries(S.qzSheets || {})) if (s.t === t.id) delete S.qzSheets[id];
+    UI.testId = null; await persist(); render();
   };
 }
 
