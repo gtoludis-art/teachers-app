@@ -1,29 +1,58 @@
 import { store } from './store.js';
+import { $, $$, h, uid, upper, fullName, byName, today, fmtDate, dayName, periodOf, PERIODS, inWords, avg, fmt1, toast, download, pickFile } from './util.js';
+import { parseStudentList, parseGradeTemplate, fillGradeTemplate, buildAbsencesXls } from './xls.js';
 
-/* ---------- κατάσταση ---------- */
-const EMPTY = () => ({ v: 1, teacher: { name: '' }, sections: [], students: [], createdAt: new Date().toISOString() });
-let S = null;          // τα δεδομένα (αποκρυπτογραφημένα, μόνο στη μνήμη)
-let view = 'sections';
-let openSection = null;
+/* ================= δεδομένα ================= */
+const EMPTY = () => ({
+  v: 2, teacher: { name: '' }, settings: { school: '', endA: '01-20' },
+  sections: [], students: [], courses: [], lessons: [], tests: [], grades: {},
+  createdAt: new Date().toISOString(),
+});
+let S = null;                       // αποκρυπτογραφημένα δεδομένα — μόνο στη μνήμη
+const UI = { view: 'roll', courseId: null, period: null, testId: null, lessonId: null, rollDate: null, rollHour: null, sub: null };
 
-const $ = (sel, el = document) => el.querySelector(sel);
-const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const uid = () => crypto.randomUUID().slice(0, 8);
-// ονόματα μαθητών: κεφαλαία χωρίς τόνους (όπως στο myschool)
-const upper = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-const byName = (a, b) => (a.surname + ' ' + a.first).localeCompare(b.surname + ' ' + b.first, 'el');
+function migrate(d) {
+  if (!d.v || d.v < 2) {             // v1: μαθητές με sectionId
+    const by = new Map();
+    for (const s of d.students || []) {
+      const k = s.am;
+      if (!by.has(k)) by.set(k, { am: s.am, surname: s.surname, first: s.first, secs: [] });
+      by.get(k).secs.push(s.sectionId);
+    }
+    d = { ...EMPTY(), ...d, v: 2, students: [...by.values()] };
+  }
+  d.settings = { school: '', endA: '01-20', ...(d.settings || {}) };
+  for (const k of ['sections', 'students', 'courses', 'lessons', 'tests']) d[k] ||= [];
+  d.grades ||= {};
+  return d;
+}
+const persist = () => store.save(S);
 
-async function persist() { await store.save(S); }
+const sec = id => S.sections.find(s => s.id === id);
+const course = id => S.courses.find(c => c.id === id);
+const studentsOfSecs = secs => S.students.filter(s => s.secs.some(x => secs.includes(x))).sort(byName);
+const courseStudents = c => studentsOfSecs(c.secs);
+const courseLabel = c => `${c.title} · ${c.secs.map(id => sec(id)?.name || '?').join(', ')}`;
 
-function toast(msg, kind = 'ok') {
-  const t = document.createElement('div');
-  t.className = 'toast ' + kind;
-  t.textContent = msg;
-  document.body.append(t);
-  setTimeout(() => t.remove(), 3500);
+// παρακολούθηση: ώρες που έγιναν (για τα τμήματα του μαθητή) και απουσίες, ανά τετράμηνο (ή όλο το έτος)
+function attendance(c, st, period) {
+  let held = 0, abs = 0;
+  for (const l of S.lessons) {
+    if (l.courseId !== c.id) continue;
+    if (period && periodOf(l.date, S) !== period) continue;
+    if (!(l.secs || c.secs).some(x => st.secs.includes(x))) continue;
+    held++;
+    if (l.absent.includes(st.am)) abs++;
+  }
+  return { held, abs, pct: held ? (held - abs) / held : null };
+}
+function testAvg(c, st, period) {
+  const v = S.tests.filter(t => t.courseId === c.id && (!period || periodOf(t.date, S) === period))
+    .map(t => t.marks[st.am]).filter(x => typeof x === 'number');
+  return avg(v);
 }
 
-/* ---------- οθόνες εισόδου ---------- */
+/* ================= είσοδος ================= */
 function screenSetup() {
   $('#app').innerHTML = `
     <div class="card narrow">
@@ -31,12 +60,13 @@ function screenSetup() {
       <p>Τα στοιχεία των μαθητών σας μένουν <b>μόνο σε αυτή τη συσκευή</b>, κρυπτογραφημένα με τον κωδικό σας. Δεν στέλνονται πουθενά.</p>
       <form id="f">
         <label>Ονοματεπώνυμο εκπαιδευτικού <input name="name" required autocomplete="name"></label>
-        <label>Κωδικός <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
+        <label>Σχολείο <input name="school" placeholder="π.χ. 2ο ΕΠΑΛ Κομοτηνής"></label>
+        <label>Κωδικός (τουλάχιστον 8 χαρακτήρες) <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
         <label>Ξανά ο κωδικός <input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
         <p class="warn">Αν ξεχάσετε τον κωδικό, τα δεδομένα <b>δεν ανακτώνται</b>. Σημειώστε τον κάπου ασφαλές.</p>
         <button class="primary">Δημιουργία</button>
       </form>
-      <p class="muted small">Έχετε ήδη αντίγραφο από άλλη συσκευή; <a href="#" id="restore">Επαναφορά από αντίγραφο</a></p>
+      <p class="muted small">Έχετε ήδη αντίγραφο από άλλη συσκευή; <button class="link" id="restore">Επαναφορά από αντίγραφο</button></p>
     </div>`;
   $('#f').onsubmit = async e => {
     e.preventDefault();
@@ -44,10 +74,12 @@ function screenSetup() {
     if (f.get('p1') !== f.get('p2')) return toast('Οι κωδικοί δεν ταιριάζουν.', 'err');
     S = EMPTY();
     S.teacher.name = String(f.get('name')).trim();
+    S.settings.school = String(f.get('school')).trim();
     await store.create(String(f.get('p1')), S);
+    UI.view = 'classes';
     render();
   };
-  $('#restore').onclick = e => { e.preventDefault(); restoreFlow(true); };
+  $('#restore').onclick = () => restoreFlow(true);
 }
 
 function screenUnlock() {
@@ -62,180 +94,559 @@ function screenUnlock() {
   $('#f').onsubmit = async e => {
     e.preventDefault();
     try {
-      S = await store.unlock(String(new FormData(e.target).get('p')));
+      S = migrate(await store.unlock(String(new FormData(e.target).get('p'))));
+      if (!S.courses.length) UI.view = 'classes';
       render();
     } catch (err) { toast(err.message, 'err'); }
   };
 }
 
-/* ---------- κύρια οθόνη ---------- */
-const TABS = { sections: 'Τμήματα', absences: 'Απουσίες', grades: 'Βαθμοί', settings: 'Ρυθμίσεις' };
+/* ================= σκελετός ================= */
+const TABS = { roll: 'Απουσίες', tests: 'Διαγωνίσματα', grades: 'Βαθμοί', classes: 'Τμήματα & μαθήματα', settings: 'Ρυθμίσεις' };
 
 function render() {
-  if (!store.isOpen()) return store.exists().then(x => x ? screenUnlock() : screenSetup());
+  if (!store.isOpen() || !S) return store.exists().then(x => x ? screenUnlock() : screenSetup());
   $('#app').innerHTML = `
     <header class="top">
-      <b>Βαθμολόγιο</b><span class="muted small">${h(S.teacher.name)}</span>
-      <button id="lock" class="ghost" title="Κλείδωμα">🔒</button>
+      <b>Βαθμολόγιο</b><span class="muted small ell">${h(S.teacher.name)}</span>
+      <button id="lock" class="ghost" title="Κλείδωμα" aria-label="Κλείδωμα">🔒</button>
     </header>
-    <nav class="tabs">${Object.entries(TABS).map(([k, l]) => `<button data-v="${k}" class="${k === view ? 'on' : ''}">${l}</button>`).join('')}</nav>
-    <main id="main"></main>`;
-  $('#lock').onclick = () => { store.lock(); S = null; render(); };
-  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { view = b.dataset.v; openSection = null; render(); });
-  ({ sections: viewSections, absences: viewSoon, grades: viewSoon, settings: viewSettings })[view]();
+    <nav class="tabs">${Object.entries(TABS).map(([k, l]) => `<button data-v="${k}" class="${k === UI.view ? 'on' : ''}">${l}</button>`).join('')}</nav>
+    <main id="main"></main>
+    <div id="print" aria-hidden="true"></div>`;
+  $('#lock').onclick = lock;
+  $$('.tabs button').forEach(b => b.onclick = () => { UI.view = b.dataset.v; UI.sub = null; UI.testId = null; UI.lessonId = null; render(); });
+  ({ roll: viewRoll, tests: viewTests, grades: viewGrades, classes: viewClasses, settings: viewSettings })[UI.view]();
 }
 
-function viewSoon() {
-  $('#main').innerHTML = `<div class="card"><p>Έρχεται στην επόμενη έκδοση.</p></div>`;
+function lock() { store.lock(); S = null; render(); }
+
+// επιλογή μαθήματος (κοινή για απουσίες/διαγωνίσματα/βαθμούς)
+function coursePicker() {
+  if (!S.courses.length) {
+    $('#main').innerHTML = `<div class="card"><p>Δεν έχετε ορίσει μαθήματα ακόμα.</p>
+      <p><button class="primary" id="go">Τμήματα & μαθήματα →</button></p></div>`;
+    $('#go').onclick = () => { UI.view = 'classes'; render(); };
+    return null;
+  }
+  if (!course(UI.courseId)) UI.courseId = S.courses[0].id;
+  return `<div class="chips" role="tablist">${S.courses.map(c => `
+    <button class="chip ${c.id === UI.courseId ? 'on' : ''}" data-course="${c.id}" title="${h(courseLabel(c))}">
+      ${h(c.title)} <span class="muted">${h(c.secs.map(id => sec(id)?.name).join(', '))}</span></button>`).join('')}</div>`;
+}
+function bindCoursePicker() {
+  $$('[data-course]').forEach(b => b.onclick = () => { UI.courseId = b.dataset.course; UI.testId = null; UI.lessonId = null; UI.tmpSecs = null; UI.tmpAbs = null; render(); });
 }
 
-/* ----- Τμήματα & μαθητές ----- */
-function viewSections() {
-  if (openSection) return viewSection(openSection);
-  const count = id => S.students.filter(s => s.sectionId === id).length;
+/* ================= Απουσίες ================= */
+function viewRoll() {
+  const pick = coursePicker(); if (pick === null) return;
+  const c = course(UI.courseId);
+  const edit = UI.lessonId ? S.lessons.find(l => l.id === UI.lessonId) : null;
+  const date = edit?.date || UI.rollDate || today();
+  const hour = edit?.hour || UI.rollHour || '';
+  const secsSel = edit?.secs || UI.tmpSecs || c.secs;
+  const list = studentsOfSecs(secsSel);
+  const absent = new Set(edit?.absent || UI.tmpAbs || []);
+  const recent = S.lessons.filter(l => l.courseId === c.id).sort((a, b) => (b.date + b.hour).localeCompare(a.date + a.hour));
+
+  $('#main').innerHTML = `${pick}
+    <div class="card">
+      <h2>${edit ? 'Διόρθωση ώρας' : 'Νέα ώρα'}</h2>
+      <div class="row">
+        <label>Ημερομηνία <input type="date" id="rDate" value="${date}"></label>
+        <label>Ώρα <select id="rHour">${['', 1, 2, 3, 4, 5, 6, 7].map(x => `<option ${String(x) === String(hour) ? 'selected' : ''} value="${x}">${x ? x + 'η' : '—'}</option>`).join('')}</select></label>
+      </div>
+      ${c.secs.length > 1 ? `<div class="row small">Τμήματα αυτής της ώρας: ${c.secs.map(id => `
+        <label class="inline"><input type="checkbox" class="rSec" value="${id}" ${secsSel.includes(id) ? 'checked' : ''}> ${h(sec(id)?.name)}</label>`).join('')}</div>` : ''}
+      <p class="muted small">Πατήστε όσους <b>λείπουν</b>. Οι υπόλοιποι μετρούν παρόντες.</p>
+      <ul class="roll">${list.map((s, i) => `
+        <li><button class="st ${absent.has(s.am) ? 'abs' : ''}" data-am="${s.am}" aria-pressed="${absent.has(s.am)}">
+          <span class="n">${i + 1}</span><span class="nm">${h(fullName(s))}</span><span class="mk">${absent.has(s.am) ? 'Απών' : ''}</span></button></li>`).join('')}</ul>
+      <p class="row"><button class="primary" id="rSave">Αποθήκευση ώρας</button>
+        <span class="muted small" id="rCount"></span>
+        ${edit ? '<button id="rCancel">Άκυρο</button><button class="danger" id="rDel">Διαγραφή ώρας</button>' : ''}</p>
+    </div>
+    <div class="card">
+      <h2>Ώρες που καταγράψατε <span class="muted small">${recent.length}</span></h2>
+      ${recent.length ? `<table class="grid"><thead><tr><th>Ημερομηνία</th><th>Ώρα</th><th>Απόντες</th><th></th></tr></thead><tbody>
+        ${recent.slice(0, 40).map(l => `<tr><td>${dayName(l.date).slice(0, 3)} ${fmtDate(l.date)}</td><td>${l.hour ? l.hour + 'η' : '—'}</td>
+          <td class="small">${l.absent.length ? l.absent.map(am => h(S.students.find(s => s.am === am)?.surname || am)).join(', ') : '<span class="muted">κανείς</span>'}</td>
+          <td><button class="link" data-edit="${l.id}">Διόρθωση</button></td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted">Καμία ακόμα.</p>'}
+    </div>
+    ${attendanceCard(c)}`;
+  bindCoursePicker();
+  const count = () => { $('#rCount').textContent = `Απόντες: ${$$('.st.abs').length} / ${$$('.st').length}`; };
+  count();
+  $$('.st').forEach(b => b.onclick = () => {
+    const on = b.classList.toggle('abs');
+    b.setAttribute('aria-pressed', on);
+    $('.mk', b).textContent = on ? 'Απών' : '';
+    count();
+  });
+  $('#rDate').onchange = e => { UI.rollDate = e.target.value; };
+  $('#rHour').onchange = e => { UI.rollHour = e.target.value; };
+  $$('.rSec').forEach(x => x.onchange = () => {
+    const chosen = $$('.rSec').filter(i => i.checked).map(i => i.value);
+    if (!chosen.length) { x.checked = true; return; }
+    // ξαναζωγραφίζουμε τη λίστα με τα επιλεγμένα τμήματα, κρατώντας όσους σημειώθηκαν απόντες
+    const keepAbs = $$('.st.abs').map(b => b.dataset.am);
+    if (edit) { edit.secs = chosen; edit.absent = keepAbs; } else { UI.tmpSecs = chosen; UI.tmpAbs = keepAbs; }
+    render();
+  });
+  $('#rSave').onclick = async () => {
+    const d = $('#rDate').value, hr = $('#rHour').value;
+    if (!d) return toast('Διαλέξτε ημερομηνία.', 'err');
+    const abs = $$('.st.abs').map(b => b.dataset.am);
+    const secs = $$('.rSec').length ? $$('.rSec').filter(i => i.checked).map(i => i.value) : c.secs;
+    const clash = S.lessons.find(l => l.courseId === c.id && l.date === d && hr && String(l.hour) === String(hr) && l.id !== edit?.id);
+    if (clash && !confirm(`Υπάρχει ήδη καταγραφή για ${fmtDate(d)}, ${hr}η ώρα. Να αποθηκευτεί κι αυτή;`)) return;
+    if (edit) Object.assign(edit, { date: d, hour: hr ? Number(hr) : null, absent: abs, secs });
+    else S.lessons.push({ id: uid(), courseId: c.id, date: d, hour: hr ? Number(hr) : null, absent: abs, secs });
+    UI.lessonId = null; UI.rollHour = hr ? String(Math.min(7, Number(hr) + 1)) : ''; UI.rollDate = d; UI.tmpSecs = null; UI.tmpAbs = null;
+    await persist(); toast(`Αποθηκεύτηκε · απόντες: ${abs.length}`); render();
+  };
+  $$('[data-edit]').forEach(b => b.onclick = () => { UI.lessonId = b.dataset.edit; render(); window.scrollTo(0, 0); });
+  if (edit) {
+    $('#rCancel').onclick = () => { UI.lessonId = null; render(); };
+    $('#rDel').onclick = async () => {
+      if (!confirm('Διαγραφή αυτής της ώρας;')) return;
+      S.lessons = S.lessons.filter(l => l.id !== edit.id); UI.lessonId = null; await persist(); render();
+    };
+  }
+}
+
+function attendanceCard(c) {
+  const p = periodOf(today(), S);
+  const rows = courseStudents(c).map(s => ({ s, ...attendance(c, s, p) }));
+  if (!rows.some(r => r.held)) return '';
+  return `<div class="card"><h2>Παρακολούθηση · ${PERIODS[p]}</h2>
+    <table class="grid"><thead><tr><th>Μαθητής</th><th class="num">Απουσίες</th><th class="num">Παρακολούθηση</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${h(fullName(r.s))}</td><td class="num">${r.abs} / ${r.held}</td>
+      <td class="num ${r.pct != null && r.pct < 0.75 ? 'bad' : ''}">${r.pct == null ? '—' : Math.round(r.pct * 100) + '%'}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+/* ================= Διαγωνίσματα ================= */
+function viewTests() {
+  const pick = coursePicker(); if (pick === null) return;
+  const c = course(UI.courseId);
+  const t = UI.testId && S.tests.find(x => x.id === UI.testId && x.courseId === c.id);
+  if (t) return viewTest(c, t, pick);
+  const tests = S.tests.filter(x => x.courseId === c.id).sort((a, b) => b.date.localeCompare(a.date));
+  $('#main').innerHTML = `${pick}
+    <div class="card">
+      <h2>Διαγωνίσματα</h2>
+      ${tests.length ? `<table class="grid"><thead><tr><th>Ημερομηνία</th><th>Τίτλος</th><th class="num">ΜΟ</th><th class="num">Απόντες</th></tr></thead><tbody>
+        ${tests.map(x => { const v = Object.values(x.marks); const nums = v.filter(m => typeof m === 'number');
+          return `<tr><td>${fmtDate(x.date)}</td><td><button class="link" data-test="${x.id}">${h(x.title || 'Διαγώνισμα')}</button></td>
+          <td class="num">${fmt1(avg(nums))}</td><td class="num">${v.filter(m => m === 'A').length || ''}</td></tr>`; }).join('')}
+      </tbody></table>` : '<p class="muted">Κανένα ακόμα.</p>'}
+      <form id="nt" class="row">
+        <label>Ημερομηνία <input type="date" name="date" value="${today()}" required></label>
+        <label class="grow">Τίτλος <input name="title" placeholder="π.χ. Κεφ. 3 — Ισολογισμός"></label>
+        <button class="primary">Νέο διαγώνισμα</button>
+      </form>
+    </div>`;
+  bindCoursePicker();
+  $$('[data-test]').forEach(b => b.onclick = () => { UI.testId = b.dataset.test; render(); });
+  $('#nt').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const x = { id: uid(), courseId: c.id, date: String(f.get('date')), title: String(f.get('title')).trim(), marks: {} };
+    S.tests.push(x); UI.testId = x.id; await persist(); render();
+  };
+}
+
+function viewTest(c, t, pick) {
+  const list = courseStudents(c);
+  const val = m => m === 'A' ? 'Α' : (m ?? '');
+  $('#main').innerHTML = `${pick}
+    <div class="card">
+      <p><button class="link" id="back">← Διαγωνίσματα</button></p>
+      <form id="meta" class="row">
+        <label>Ημερομηνία <input type="date" name="date" value="${t.date}"></label>
+        <label class="grow">Τίτλος <input name="title" value="${h(t.title)}"></label>
+      </form>
+      <p class="muted small">Βαθμός 0–20 (επιτρέπεται δεκαδικός, π.χ. 15,5) ή <b>Α</b> για απών. Αποθηκεύεται αυτόματα.</p>
+      <table class="grid marks"><thead><tr><th>#</th><th>Μαθητής</th><th class="num">Βαθμός</th></tr></thead><tbody>
+        ${list.map((s, i) => `<tr><td>${i + 1}</td><td>${h(fullName(s))}</td>
+          <td class="num"><input class="mark" data-am="${s.am}" value="${h(String(val(t.marks[s.am])).replace('.', ','))}" inputmode="decimal" autocomplete="off" aria-label="Βαθμός ${h(fullName(s))}"></td></tr>`).join('')}
+      </tbody></table>
+      <p id="tSum" class="small"></p>
+      <p class="danger-zone"><button class="danger" id="del">Διαγραφή διαγωνίσματος</button></p>
+    </div>`;
+  bindCoursePicker();
+  const sum = () => {
+    const v = Object.values(t.marks), nums = v.filter(m => typeof m === 'number');
+    const absent = list.filter(s => t.marks[s.am] === 'A').map(s => s.surname);
+    $('#tSum').innerHTML = `Βαθμολογήθηκαν: ${nums.length} · ΜΟ: <b>${fmt1(avg(nums))}</b>` +
+      (absent.length ? ` · <span class="warnc">Απόντες (επαναληπτικό): ${h(absent.join(', '))}</span>` : '');
+  };
+  sum();
+  $('#back').onclick = () => { UI.testId = null; render(); };
+  $('#meta').onchange = async e => { t[e.target.name] = e.target.value.trim(); await persist(); };
+  $$('.mark').forEach(inp => {
+    inp.onchange = async () => {
+      const raw = inp.value.trim().replace(',', '.');
+      if (raw === '') delete t.marks[inp.dataset.am];
+      else if (/^[αaΑA]$/i.test(raw)) { t.marks[inp.dataset.am] = 'A'; inp.value = 'Α'; }
+      else {
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0 || n > 20) { inp.classList.add('err'); return toast('Βαθμός 0–20 ή Α για απών.', 'err'); }
+        t.marks[inp.dataset.am] = Math.round(n * 10) / 10;
+      }
+      inp.classList.remove('err'); await persist(); sum();
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const all = $$('.mark'); all[all.indexOf(inp) + 1]?.focus(); } };
+  });
+  $('#del').onclick = async () => {
+    if (!confirm('Διαγραφή του διαγωνίσματος και των βαθμών του;')) return;
+    S.tests = S.tests.filter(x => x.id !== t.id); UI.testId = null; await persist(); render();
+  };
+}
+
+/* ================= Βαθμοί τετραμήνου ================= */
+function viewGrades() {
+  const pick = coursePicker(); if (pick === null) return;
+  const c = course(UI.courseId);
+  const p = UI.period || periodOf(today(), S);
+  const G = ((S.grades[c.id] ||= {})[p] ||= {});
+  const list = courseStudents(c);
+  $('#main').innerHTML = `${pick}
+    <div class="card">
+      <div class="row between">
+        <div class="seg">${Object.entries(PERIODS).map(([k, l]) => `<button data-p="${k}" class="${k === p ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="row"><button id="prn">🖨 Κατάσταση βαθμολογίας</button><button class="primary" id="exp">⬇ Αρχείο για myschool</button></div>
+      </div>
+      <p class="muted small">Προφορικός βαθμός, ακέραιος 0–20. Δίπλα φαίνονται για βοήθεια η παρακολούθηση και ο μέσος όρος των διαγωνισμάτων του τετραμήνου.</p>
+      <table class="grid marks"><thead><tr><th>#</th><th>Μαθητής</th><th class="num">Παρακ.</th><th class="num">ΜΟ διαγ.</th><th class="num">Βαθμός</th><th class="hide-s">Ολογράφως</th></tr></thead><tbody>
+        ${list.map((s, i) => { const a = attendance(c, s, p);
+          return `<tr><td>${i + 1}</td><td>${h(fullName(s))}</td>
+          <td class="num ${a.pct != null && a.pct < 0.75 ? 'bad' : ''}">${a.pct == null ? '—' : Math.round(a.pct * 100) + '%'}</td>
+          <td class="num">${fmt1(testAvg(c, s, p))}</td>
+          <td class="num"><input class="mark" data-am="${s.am}" value="${G[s.am] ?? ''}" inputmode="numeric" autocomplete="off" aria-label="Βαθμός ${h(fullName(s))}"></td>
+          <td class="hide-s small words">${inWords(G[s.am])}</td></tr>`; }).join('')}
+      </tbody></table>
+      <p id="gSum" class="small"></p>
+    </div>`;
+  bindCoursePicker();
+  const sum = () => {
+    const done = list.filter(s => Number.isInteger(G[s.am])).length;
+    $('#gSum').innerHTML = done === list.length ? `<span class="okc">✓ Συμπληρώθηκαν όλοι (${done})</span>` : `Συμπληρώθηκαν ${done} από ${list.length}`;
+  };
+  sum();
+  $$('[data-p]').forEach(b => b.onclick = () => { UI.period = b.dataset.p; render(); });
+  $$('.mark').forEach(inp => {
+    inp.onchange = async () => {
+      const raw = inp.value.trim();
+      if (raw === '') delete G[inp.dataset.am];
+      else if (!/^\d{1,2}$/.test(raw) || Number(raw) > 20) { inp.classList.add('err'); return toast('Ακέραιος βαθμός 0–20.', 'err'); }
+      else G[inp.dataset.am] = Number(raw);
+      inp.classList.remove('err');
+      inp.closest('tr').querySelector('.words').textContent = inWords(G[inp.dataset.am]);
+      await persist(); sum();
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const all = $$('.mark'); all[all.indexOf(inp) + 1]?.focus(); } };
+  });
+  $('#prn').onclick = () => printStatement(c, p, G, list);
+  $('#exp').onclick = () => { UI.sub = { kind: 'export', courseId: c.id, period: p }; exportFlow(); };
+}
+
+function printStatement(c, p, G, list) {
+  const y = (() => { const [yy, m] = today().split('-').map(Number); const s = m >= 9 ? yy : yy - 1; return `${s}-${s + 1}`; })();
+  $('#print').innerHTML = `
+    <div class="sheet">
+      <div class="ph"><div>${h(S.settings.school || '')}</div><div>Σχολικό έτος ${y}</div></div>
+      <h1>Κατάσταση βαθμολογίας</h1>
+      <table class="meta"><tr><td>Μάθημα:</td><td><b>${h(c.title)}</b></td></tr>
+        <tr><td>Τμήμα:</td><td><b>${h(c.secs.map(id => sec(id)?.name).join(', '))}</b></td></tr>
+        <tr><td>Περίοδος:</td><td><b>${PERIODS[p]}</b> (προφορικός βαθμός)</td></tr>
+        <tr><td>Εκπαιδευτικός:</td><td><b>${h(S.teacher.name)}</b></td></tr></table>
+      <table class="pt"><thead><tr><th>Α/Α</th><th>Α.Μ.</th><th>Επώνυμο</th><th>Όνομα</th><th>Βαθμός</th><th>Ολογράφως</th></tr></thead><tbody>
+        ${list.map((s, i) => `<tr><td>${i + 1}</td><td>${h(s.am)}</td><td>${h(s.surname)}</td><td>${h(s.first)}</td>
+          <td class="c">${G[s.am] ?? ''}</td><td>${inWords(G[s.am])}</td></tr>`).join('')}
+      </tbody></table>
+      <div class="sign"><div>${fmtDate(today())}</div><div>Ο/Η Εκπαιδευτικός</div><div class="line"></div><div>${h(S.teacher.name)}</div></div>
+    </div>`;
+  window.print();
+}
+
+/* ----- εξαγωγή βαθμών στο πρότυπο 187 του myschool ----- */
+async function exportFlow() {
+  const { courseId, period } = UI.sub;
+  const c = course(courseId);
+  const G = S.grades[c.id]?.[period] || {};
+  const n = Object.keys(G).length;
+  if (!n) return toast('Δεν έχετε περάσει βαθμούς σε αυτό το τετράμηνο.', 'err');
+  toast('Διαλέξτε το πρότυπο βαθμολογίας της τάξης (187.xls από το myschool).');
+  const file = await pickFile('.xls,.xlsx');
+  if (!file) return;
+  let tpl;
+  try { tpl = await parseGradeTemplate(file); } catch (e) { return toast(e.message, 'err'); }
+  const inFile = Object.keys(G).filter(am => tpl.ams.has(am)).length;
+  const remembered = tpl.cols.find(x => x.title === c.col);
   $('#main').innerHTML = `
     <div class="card">
-      <h2>Τα τμήματά μου</h2>
-      ${S.sections.length ? `<ul class="list">${S.sections.map(s => `
-        <li><button class="link" data-id="${s.id}">${h(s.name)}</button><span class="muted small">${count(s.id)} μαθητές</span></li>`).join('')}</ul>`
-        : '<p class="muted">Δεν έχετε τμήματα ακόμα.</p>'}
-      <form id="add" class="row">
-        <input name="name" placeholder="π.χ. Β1 ή Γ2-ΓΟΔ" required>
-        <button class="primary">Προσθήκη τμήματος</button>
-      </form>
-      ${S.sections.length ? '' : '<p class="small"><a href="#" id="demo">Φόρτωση δοκιμαστικών δεδομένων</a> (ψεύτικοι μαθητές, για να δείτε πώς δουλεύει)</p>'}
+      <h2>Αρχείο για myschool · ${h(c.title)} · ${PERIODS[period]}</h2>
+      <p class="small">Πρότυπο: <b>${h(file.name)}</b> · τάξη ${h(tpl.tax || '?')} · ${tpl.ams.size} μαθητές. Από τους ${n} βαθμούς σας, <b>${inFile}</b> αντιστοιχούν σε μαθητές του αρχείου.</p>
+      ${inFile < n ? `<p class="warnc small">${n - inFile} μαθητές σας δεν υπάρχουν σε αυτό το αρχείο (ίσως είναι άλλης τάξης). Δεν θα γραφτούν.</p>` : ''}
+      <label>Στήλη του μαθήματος στο πρότυπο
+        <select id="col"><option value="">— διαλέξτε —</option>${tpl.cols.map(x => `<option value="${x.c}" ${remembered && remembered.c === x.c ? 'selected' : ''}>${h(x.title)}</option>`).join('')}</select></label>
+      <p class="row"><button class="primary" id="go">⬇ Δημιουργία αρχείου</button><button id="cancel">Άκυρο</button></p>
     </div>`;
-  document.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { openSection = b.dataset.id; render(); });
-  $('#add').onsubmit = async e => {
+  $('#cancel').onclick = () => { UI.sub = null; render(); };
+  $('#go').onclick = async () => {
+    const ci = Number($('#col').value);
+    if (!$('#col').value) return toast('Διαλέξτε στήλη.', 'err');
+    const title = tpl.cols.find(x => x.c === ci).title;
+    if (!confirm(`Οι βαθμοί θα γραφτούν στη στήλη:\n«${title}»\n\nΣωστά;`)) return;
+    const { blob, filled } = await fillGradeTemplate(file, ci, G);
+    c.col = title; await persist();
+    download(file.name.replace(/\.xlsx?$/i, '') + `_${c.title.replace(/[^\p{L}\p{N}]+/gu, '_')}_${period === 'A' ? 'A' : 'B'}.xls`, blob);
+    toast(`Γράφτηκαν ${filled} βαθμοί.`);
+    UI.sub = null; render();
+  };
+}
+
+/* ================= Τμήματα & μαθήματα ================= */
+function viewClasses() {
+  if (UI.sub?.kind === 'import') return viewImport();
+  if (UI.sub?.kind === 'section') return viewSection(UI.sub.id);
+  const count = id => S.students.filter(s => s.secs.includes(id)).length;
+  $('#main').innerHTML = `
+    <div class="card">
+      <h2>1. Τα τμήματά μου</h2>
+      ${S.sections.length ? `<ul class="list">${S.sections.map(s => `
+        <li><button class="link" data-sec="${s.id}">${h(s.name)}</button><span class="muted small">${count(s.id)} μαθητές</span></li>`).join('')}</ul>` : ''}
+      <p class="row"><button class="primary" id="imp">⬆ Εισαγωγή από myschool</button><button id="demo">Δοκιμαστικά δεδομένα</button></p>
+      <p class="muted small">Από το myschool: «Γενικά στοιχεία μαθητών» ανά τάξη (rptList.xls). Θα διαλέξετε <b>μόνο τα τμήματά σας</b> — οι υπόλοιποι μαθητές δεν αποθηκεύονται.</p>
+    </div>
+    <div class="card">
+      <h2>2. Τα μαθήματά μου</h2>
+      ${S.courses.length ? `<ul class="list">${S.courses.map(c => `
+        <li><span>${h(c.title)} <span class="muted small">· ${h(c.secs.map(id => sec(id)?.name).join(', '))} · ${courseStudents(c).length} μαθητές</span></span>
+          <button class="x" data-delc="${c.id}" title="Διαγραφή μαθήματος" aria-label="Διαγραφή μαθήματος">×</button></li>`).join('')}</ul>` : '<p class="muted">Ορίστε κάθε μάθημα που διδάσκετε και σε ποιο τμήμα.</p>'}
+      ${S.sections.length ? `<form id="nc">
+        <label>Μάθημα <input name="title" required placeholder="π.χ. Αρχές Λογιστικής (Θ)"></label>
+        <div class="small">Τμήμα/τμήματα: ${S.sections.map(s => `<label class="inline"><input type="checkbox" name="secs" value="${s.id}"> ${h(s.name)}</label>`).join('')}</div>
+        <button class="primary">Προσθήκη μαθήματος</button>
+      </form>` : '<p class="muted small">Πρώτα προσθέστε τμήματα.</p>'}
+    </div>`;
+  $$('[data-sec]').forEach(b => b.onclick = () => { UI.sub = { kind: 'section', id: b.dataset.sec }; render(); });
+  $('#imp').onclick = async () => {
+    const file = await pickFile('.xls,.xlsx'); if (!file) return;
+    try { UI.sub = { kind: 'import', data: await parseStudentList(file), name: file.name }; render(); }
+    catch (e) { toast(e.message, 'err'); }
+  };
+  $('#demo').onclick = async () => {
+    if (S.sections.length && !confirm('Θα προστεθούν δοκιμαστικά τμήματα με ψεύτικους μαθητές. Συνέχεια;')) return;
+    loadDemo(); await persist(); render();
+  };
+  const nc = $('#nc');
+  if (nc) nc.onsubmit = async e => {
     e.preventDefault();
-    const name = String(new FormData(e.target).get('name')).trim().toUpperCase();
-    if (S.sections.some(s => s.name === name)) return toast('Υπάρχει ήδη τμήμα με αυτό το όνομα.', 'err');
-    S.sections.push({ id: uid(), name });
+    const f = new FormData(nc);
+    const secs = f.getAll('secs').map(String);
+    if (!secs.length) return toast('Διαλέξτε τουλάχιστον ένα τμήμα.', 'err');
+    S.courses.push({ id: uid(), title: String(f.get('title')).trim(), secs, col: null });
     await persist(); render();
   };
-  const demo = $('#demo');
-  if (demo) demo.onclick = async e => { e.preventDefault(); loadDemo(); await persist(); render(); };
+  $$('[data-delc]').forEach(b => b.onclick = async () => {
+    const c = course(b.dataset.delc);
+    const used = S.lessons.some(l => l.courseId === c.id) || S.tests.some(t => t.courseId === c.id) || Object.keys(S.grades[c.id] || {}).length;
+    if (!confirm(`Διαγραφή του μαθήματος «${c.title}»${used ? ' μαζί με τις απουσίες, τα διαγωνίσματα και τους βαθμούς του' : ''};`)) return;
+    S.courses = S.courses.filter(x => x.id !== c.id);
+    S.lessons = S.lessons.filter(l => l.courseId !== c.id);
+    S.tests = S.tests.filter(t => t.courseId !== c.id);
+    delete S.grades[c.id];
+    await persist(); render();
+  });
+}
+
+function viewImport() {
+  const { data, name } = UI.sub;
+  const have = new Set(S.sections.map(s => s.name));
+  $('#main').innerHTML = `
+    <div class="card">
+      <h2>Εισαγωγή από ${h(name)}</h2>
+      <p class="small">Τσεκάρετε <b>μόνο τα τμήματα που διδάσκετε</b>. Οι μαθητές των άλλων τμημάτων δεν αποθηκεύονται.</p>
+      <ul class="list">${data.map((s, i) => `<li><label class="inline"><input type="checkbox" class="pick" value="${i}"> <b>${h(s.name)}</b></label>
+        <span class="muted small">${s.students.length} μαθητές${have.has(s.name) ? ' · υπάρχει ήδη — θα ενημερωθεί' : ''}</span></li>`).join('')}</ul>
+      <p class="row"><button class="primary" id="ok">Εισαγωγή επιλεγμένων</button><button id="cancel">Άκυρο</button></p>
+    </div>`;
+  $('#cancel').onclick = () => { UI.sub = null; render(); };
+  $('#ok').onclick = async () => {
+    const picks = $$('.pick').filter(x => x.checked).map(x => data[Number(x.value)]);
+    if (!picks.length) return toast('Δεν διαλέξατε τμήμα.', 'err');
+    let added = 0;
+    for (const p of picks) {
+      let s = S.sections.find(x => x.name === p.name);
+      if (!s) { s = { id: uid(), name: p.name, tax: p.tax }; S.sections.push(s); }
+      // ενημέρωση: όποιος δεν είναι πια στη λίστα του τμήματος βγαίνει από αυτό
+      const ams = new Set(p.students.map(x => x.am));
+      for (const st of S.students) if (st.secs.includes(s.id) && !ams.has(st.am)) st.secs = st.secs.filter(x => x !== s.id);
+      for (const x of p.students) {
+        let st = S.students.find(y => y.am === x.am);
+        if (!st) { st = { am: x.am, surname: x.surname, first: x.first, secs: [] }; S.students.push(st); added++; }
+        else { st.surname = x.surname; st.first = x.first; }
+        if (!st.secs.includes(s.id)) st.secs.push(s.id);
+      }
+    }
+    S.students = S.students.filter(st => st.secs.length);
+    UI.sub = null; await persist();
+    toast(`Εισήχθησαν ${picks.length} τμήματα (${added} νέοι μαθητές).`); render();
+  };
 }
 
 function viewSection(id) {
-  const sec = S.sections.find(s => s.id === id);
-  if (!sec) { openSection = null; return render(); }
-  const list = S.students.filter(s => s.sectionId === id).sort(byName);
+  const s = sec(id);
+  if (!s) { UI.sub = null; return render(); }
+  const list = studentsOfSecs([id]);
   $('#main').innerHTML = `
     <div class="card">
-      <p><button class="link" id="back">← Τμήματα</button></p>
-      <h2>${h(sec.name)} <span class="muted small">${list.length} μαθητές</span></h2>
+      <p><button class="link" id="back">← Τμήματα & μαθήματα</button></p>
+      <h2>${h(s.name)} <span class="muted small">${list.length} μαθητές</span></h2>
       ${list.length ? `<table class="grid"><thead><tr><th>#</th><th>Α.Μ.</th><th>Ονοματεπώνυμο</th><th></th></tr></thead><tbody>
-        ${list.map((s, i) => `<tr><td>${i + 1}</td><td>${h(s.am)}</td><td>${h(s.surname)} ${h(s.first)}</td>
-          <td><button class="x" data-del="${s.id}" title="Αφαίρεση">×</button></td></tr>`).join('')}
-      </tbody></table>` : '<p class="muted">Δεν υπάρχουν μαθητές.</p>'}
-      <details ${list.length ? '' : 'open'}>
-        <summary>Προσθήκη μαθητών</summary>
-        <p class="small muted">Επικολλήστε μία γραμμή ανά μαθητή: <code>Α.Μ. ; Επώνυμο ; Όνομα</code> (το διαχωριστικό μπορεί να είναι ; , ή Tab — π.χ. αντιγραφή στηλών από Excel/Calc).</p>
-        <textarea id="paste" rows="6" placeholder="1234;ΠΑΠΑΔΟΠΟΥΛΟΣ;ΓΙΩΡΓΟΣ"></textarea>
+        ${list.map((x, i) => `<tr><td>${i + 1}</td><td>${h(x.am)}</td><td>${h(fullName(x))}</td>
+          <td><button class="x" data-del="${x.am}" title="Αφαίρεση" aria-label="Αφαίρεση">×</button></td></tr>`).join('')}
+      </tbody></table>` : ''}
+      <details>
+        <summary>Προσθήκη μαθητών με επικόλληση</summary>
+        <p class="small muted">Μία γραμμή ανά μαθητή: <code>Α.Μ. ; Επώνυμο ; Όνομα</code> (διαχωριστικό ; , ή Tab).</p>
+        <textarea id="paste" rows="5"></textarea>
         <button class="primary" id="addSt">Προσθήκη</button>
       </details>
       <p class="danger-zone"><button class="danger" id="delSec">Διαγραφή τμήματος</button></p>
     </div>`;
-  $('#back').onclick = () => { openSection = null; render(); };
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+  $('#back').onclick = () => { UI.sub = null; render(); };
+  $$('[data-del]').forEach(b => b.onclick = async () => {
     if (!confirm('Αφαίρεση του μαθητή από το τμήμα;')) return;
-    S.students = S.students.filter(s => s.id !== b.dataset.del);
+    const st = S.students.find(x => x.am === b.dataset.del);
+    st.secs = st.secs.filter(x => x !== id);
+    S.students = S.students.filter(x => x.secs.length);
     await persist(); render();
   });
   $('#addSt').onclick = async () => {
-    const { added, skipped } = parseStudents($('#paste').value, id);
+    let added = 0, skipped = 0;
+    for (const raw of $('#paste').value.split(/\r?\n/)) {
+      const p = raw.split(/\t|;|,/).map(x => x.trim()).filter(Boolean);
+      if (!p.length) continue;
+      if (p.length < 3 || !/^\d{1,10}$/.test(p[0])) { skipped++; continue; }
+      let st = S.students.find(x => x.am === p[0]);
+      if (!st) { st = { am: p[0], surname: upper(p[1]), first: upper(p[2]), secs: [] }; S.students.push(st); }
+      if (st.secs.includes(id)) { skipped++; continue; }
+      st.secs.push(id); added++;
+    }
     await persist(); render();
-    toast(`Προστέθηκαν ${added} μαθητές` + (skipped ? ` · ${skipped} γραμμές αγνοήθηκαν` : ''), skipped ? 'warn' : 'ok');
+    toast(`Προστέθηκαν ${added}` + (skipped ? ` · ${skipped} γραμμές αγνοήθηκαν` : ''), skipped ? 'warn' : 'ok');
   };
   $('#delSec').onclick = async () => {
-    if (!confirm(`Διαγραφή του τμήματος ${sec.name} και των μαθητών του από τη συσκευή;`)) return;
-    S.sections = S.sections.filter(s => s.id !== id);
-    S.students = S.students.filter(s => s.sectionId !== id);
-    openSection = null; await persist(); render();
+    const used = S.courses.filter(c => c.secs.includes(id));
+    if (!confirm(`Διαγραφή του τμήματος ${s.name}${used.length ? ` (χρησιμοποιείται στα μαθήματα: ${used.map(c => c.title).join(', ')})` : ''};`)) return;
+    S.sections = S.sections.filter(x => x.id !== id);
+    for (const st of S.students) st.secs = st.secs.filter(x => x !== id);
+    S.students = S.students.filter(x => x.secs.length);
+    for (const c of used) c.secs = c.secs.filter(x => x !== id);
+    S.courses = S.courses.filter(c => c.secs.length);
+    UI.sub = null; await persist(); render();
   };
-}
-
-function parseStudents(text, sectionId) {
-  let added = 0, skipped = 0;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    const parts = line.split(/\t|;|,/).map(x => x.trim()).filter(Boolean);
-    const am = parts[0];
-    if (parts.length < 3 || !/^\d{1,10}$/.test(am)) { skipped++; continue; }
-    if (S.students.some(s => s.sectionId === sectionId && s.am === am)) { skipped++; continue; }
-    S.students.push({ id: uid(), am, surname: upper(parts[1]), first: upper(parts[2]), sectionId });
-    added++;
-  }
-  return { added, skipped };
 }
 
 function loadDemo() {
   const sur = ['ΑΛΕΞΙΟΥ', 'ΒΑΣΙΛΕΙΟΥ', 'ΓΕΩΡΓΙΟΥ', 'ΔΗΜΗΤΡΙΟΥ', 'ΕΥΑΓΓΕΛΟΥ', 'ΖΑΧΑΡΙΟΥ', 'ΗΛΙΑΔΗΣ', 'ΘΕΟΔΩΡΟΥ', 'ΙΩΑΝΝΟΥ', 'ΚΩΝΣΤΑΝΤΙΝΟΥ', 'ΛΑΜΠΡΟΥ', 'ΜΙΧΑΗΛΙΔΗΣ'];
   const fir = ['ΝΙΚΟΣ', 'ΜΑΡΙΑ', 'ΚΩΣΤΑΣ', 'ΕΛΕΝΗ', 'ΓΙΑΝΝΗΣ', 'ΔΗΜΗΤΡΑ', 'ΠΑΝΑΓΙΩΤΗΣ', 'ΣΟΦΙΑ', 'ΑΝΤΩΝΗΣ', 'ΚΑΤΕΡΙΝΑ', 'ΧΡΗΣΤΟΣ', 'ΑΓΓΕΛΙΚΗ'];
-  ['ΔΟΚΙΜΗ-Β1', 'ΔΟΚΙΜΗ-Γ2'].forEach((name, k) => {
+  ['ΔΟΚΙΜΗ-Β3', 'ΔΟΚΙΜΗ-ΓΟΔ'].forEach((name, k) => {
     const id = uid();
-    S.sections.push({ id, name });
-    for (let i = 0; i < 10; i++) S.students.push({ id: uid(), am: String(90000 + k * 100 + i), surname: sur[(i + k * 3) % 12], first: fir[(i * 5 + k) % 12], sectionId: id });
+    S.sections.push({ id, name, tax: k ? 'Γ' : 'Β' });
+    for (let i = 0; i < 10; i++) S.students.push({ am: String(90000 + k * 100 + i), surname: sur[(i + k * 3) % 12], first: fir[(i * 5 + k) % 12], secs: [id] });
+    S.courses.push({ id: uid(), title: k ? 'Αρχές Οικονομικής Θεωρίας' : 'Αρχές Λογιστικής (Θ)', secs: [id], col: null });
   });
 }
 
-/* ----- Ρυθμίσεις ----- */
+/* ================= Ρυθμίσεις ================= */
 function viewSettings() {
+  const [mm, dd] = S.settings.endA.split('-');
   $('#main').innerHTML = `
+    <div class="card">
+      <h2>Στοιχεία</h2>
+      <form id="st">
+        <label>Ονοματεπώνυμο εκπαιδευτικού <input name="name" value="${h(S.teacher.name)}" required></label>
+        <label>Σχολείο <input name="school" value="${h(S.settings.school)}"></label>
+        <label>Τέλος Α΄ τετραμήνου (ημέρα/μήνας) <input name="endA" value="${dd}/${mm}" pattern="\\d{1,2}/\\d{1,2}" placeholder="20/1"></label>
+        <button class="primary">Αποθήκευση</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>Απουσίες για myschool</h2>
+      <p class="small">Αρχείο για τη «Μαζική εισαγωγή απουσιών από Excel»: μία γραμμή ανά μαθητή και ημέρα, με τις ώρες απουσίας από <b>όλα</b> τα μαθήματά σας (Σύνολο απουσιών), ως αδικαιολόγητες. Στο myschool αφήστε τις προτεινόμενες στήλες (ΑΜ = 2, Σύνολο = 6, … Ημ/νία = 10, από τη γραμμή 2).</p>
+      <form id="ax" class="row">
+        <label>Από <input type="date" name="from" value="${today()}" required></label>
+        <label>Έως <input type="date" name="to" value="${today()}" required></label>
+        <button class="primary">⬇ Αρχείο απουσιών</button>
+      </form>
+    </div>
     <div class="card">
       <h2>Αντίγραφο ασφαλείας / μεταφορά</h2>
       <p class="small">Το αρχείο είναι κρυπτογραφημένο με τον κωδικό σας. Με αυτό μεταφέρετε τα δεδομένα από το κινητό στον υπολογιστή (ή αντίστροφα) και τα προστατεύετε αν χαθεί η συσκευή.</p>
-      <p class="row"><button class="primary" id="exp">⬇ Εξαγωγή αντιγράφου</button>
-         <button id="imp">⬆ Επαναφορά από αντίγραφο</button></p>
+      <p class="row"><button class="primary" id="exp">⬇ Εξαγωγή αντιγράφου</button><button id="imp">⬆ Επαναφορά από αντίγραφο</button></p>
       <p class="muted small">Η επαναφορά <b>αντικαθιστά</b> τα δεδομένα αυτής της συσκευής.</p>
     </div>
     <div class="card">
       <h2>Συσκευή</h2>
-      <p class="small">Τελευταία αποθήκευση: τώρα · Τμήματα: ${S.sections.length} · Μαθητές: ${S.students.length}</p>
+      <p class="small">Τμήματα: ${S.sections.length} · Μαθητές: ${S.students.length} · Μαθήματα: ${S.courses.length} · Ώρες: ${S.lessons.length} · Διαγωνίσματα: ${S.tests.length}</p>
       <p><button class="danger" id="wipe">Διαγραφή όλων των δεδομένων από τη συσκευή</button></p>
     </div>`;
-  $('#exp').onclick = async () => {
-    const text = await store.exportBackup(S);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    a.download = `vathmologio-${new Date().toISOString().slice(0, 10)}.tapp`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  $('#st').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const m = String(f.get('endA')).match(/^(\d{1,2})\/(\d{1,2})$/);
+    if (!m) return toast('Ημερομηνία σε μορφή ΗΗ/Μ, π.χ. 20/1.', 'err');
+    S.teacher.name = String(f.get('name')).trim();
+    S.settings.school = String(f.get('school')).trim();
+    S.settings.endA = `${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    await persist(); toast('Αποθηκεύτηκε.'); render();
   };
+  $('#ax').onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData(e.target), from = String(f.get('from')), to = String(f.get('to'));
+    const agg = new Map();
+    for (const l of S.lessons) {
+      if (l.date < from || l.date > to) continue;
+      for (const am of l.absent) { const k = am + '|' + l.date; agg.set(k, (agg.get(k) || 0) + 1); }
+    }
+    if (!agg.size) return toast('Δεν υπάρχουν απουσίες σε αυτό το διάστημα.', 'warn');
+    const rows = [...agg].map(([k, count]) => { const [am, date] = k.split('|'); const st = S.students.find(s => s.am === am) || { surname: '', first: '' };
+      return { am, surname: st.surname, first: st.first, date, count }; })
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.surname + a.first).localeCompare(b.surname + b.first, 'el'));
+    download(`apousies_${from}_${to}.xls`, buildAbsencesXls(rows));
+  };
+  $('#exp').onclick = async () => download(`vathmologio-${today()}.tapp`, await store.exportBackup(S), 'application/json');
   $('#imp').onclick = () => restoreFlow(false);
   $('#wipe').onclick = async () => {
     if (prompt('Θα διαγραφούν οριστικά όλα τα δεδομένα από αυτή τη συσκευή. Γράψτε ΔΙΑΓΡΑΦΗ για επιβεβαίωση.') !== 'ΔΙΑΓΡΑΦΗ') return;
-    await store.wipe(); S = null; view = 'sections'; render();
+    await store.wipe(); S = null; UI.view = 'roll'; render();
   };
 }
 
-function restoreFlow(fromSetup) {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = '.tapp,application/json';
-  inp.onchange = async () => {
-    const file = inp.files[0]; if (!file) return;
-    const pw = prompt('Κωδικός του αντιγράφου:');
-    if (!pw) return;
-    try {
-      const data = await store.readBackup(await file.text(), pw);
-      if (!fromSetup && !confirm('Να αντικατασταθούν τα δεδομένα αυτής της συσκευής;')) return;
-      S = data;
-      await store.create(pw, S);   // ο κωδικός της συσκευής γίνεται ίδιος με του αντιγράφου
-      toast('Η επαναφορά ολοκληρώθηκε.');
-      render();
-    } catch (err) { toast(err.message, 'err'); }
-  };
-  inp.click();
+async function restoreFlow(fromSetup) {
+  const file = await pickFile('.tapp,application/json'); if (!file) return;
+  const pw = prompt('Κωδικός του αντιγράφου:'); if (!pw) return;
+  try {
+    const data = migrate(await store.readBackup(await file.text(), pw));
+    if (!fromSetup && !confirm('Να αντικατασταθούν τα δεδομένα αυτής της συσκευής;')) return;
+    S = data;
+    await store.create(pw, S);   // ο κωδικός της συσκευής γίνεται ίδιος με του αντιγράφου
+    toast('Η επαναφορά ολοκληρώθηκε.'); render();
+  } catch (err) { toast(err.message, 'err'); }
 }
 
-/* ---------- εκκίνηση ---------- */
+/* ================= εκκίνηση ================= */
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
-// κλείδωμα αν η εφαρμογή μείνει στο παρασκήνιο πάνω από 10 λεπτά
-let hiddenAt = 0;
+let hiddenAt = 0;   // κλείδωμα αν η εφαρμογή μείνει στο παρασκήνιο πάνω από 10 λεπτά
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
-  else if (store.isOpen() && Date.now() - hiddenAt > 10 * 60 * 1000) { store.lock(); S = null; render(); }
+  else if (store.isOpen() && Date.now() - hiddenAt > 10 * 60 * 1000) lock();
 });
 render();
