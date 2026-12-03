@@ -93,6 +93,16 @@ export const store = {
     await kvSet('vault', { salt: SALT, ...box, at: Date.now() });
   },
 
+  // αλλαγή κωδικού: έλεγχος του παλιού, νέο salt/κλειδί, ξανά κρυπτογράφηση
+  async changePassword(oldPw, newPw, data) {
+    const v = await kvGet('vault');
+    const oldKey = await deriveKey(oldPw, v.salt);
+    try { await open(oldKey, v); } catch { throw new Error('Λάθος τρέχων κωδικός.'); }
+    SALT = crypto.getRandomValues(new Uint8Array(16));
+    KEY = await deriveKey(newPw, SALT);
+    await this.save(data);
+  },
+
   lock() { KEY = null; },
   isOpen() { return !!KEY; },
 

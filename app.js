@@ -62,6 +62,7 @@ function screenSetup() {
         <label>Ονοματεπώνυμο εκπαιδευτικού <input name="name" required autocomplete="name"></label>
         <label>Σχολείο <input name="school" placeholder="π.χ. 2ο ΕΠΑΛ Κομοτηνής"></label>
         <label>Κωδικός (τουλάχιστον 8 χαρακτήρες) <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
+        <p class="muted small">Μπορείτε να βάλετε τον ίδιο κωδικό που έχετε στην Πύλη Εκπαιδευτικών, για να θυμάστε έναν.</p>
         <label>Ξανά ο κωδικός <input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
         <p class="warn">Αν ξεχάσετε τον κωδικό, τα δεδομένα <b>δεν ανακτώνται</b>. Σημειώστε τον κάπου ασφαλές.</p>
         <button class="primary">Δημιουργία</button>
@@ -591,6 +592,16 @@ function viewSettings() {
       </form>
     </div>
     <div class="card">
+      <h2>Αλλαγή κωδικού</h2>
+      <p class="muted small">Π.χ. αν αλλάξατε κωδικό στην Πύλη και θέλετε να είναι ίδιος. Τα παλιά αντίγραφα ασφαλείας ανοίγουν με τον κωδικό που είχαν όταν φτιάχτηκαν.</p>
+      <form id="pw">
+        <label>Τρέχων κωδικός <input name="old" type="password" required autocomplete="current-password"></label>
+        <label>Νέος κωδικός (τουλάχιστον 8 χαρακτήρες) <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
+        <label>Ξανά ο νέος <input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
+        <button class="primary">Αλλαγή κωδικού</button>
+      </form>
+    </div>
+    <div class="card">
       <h2>Για τον καταχωρητή</h2>
       <p class="small">Ο καταχωρητής ενώνει τα αρχεία βαθμολογίας όλων των καθηγητών μιας τάξης σε ένα, για το myschool: <a href="merge.html">Συγχώνευση βαθμολογιών →</a></p>
     </div>
@@ -614,6 +625,13 @@ function viewSettings() {
     S.settings.school = String(f.get('school')).trim();
     S.settings.endA = `${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
     await persist(); toast('Αποθηκεύτηκε.'); render();
+  };
+  $('#pw').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    if (f.get('p1') !== f.get('p2')) return toast('Οι νέοι κωδικοί δεν ταιριάζουν.', 'err');
+    try { await store.changePassword(String(f.get('old')), String(f.get('p1')), S); e.target.reset(); toast('Ο κωδικός άλλαξε.'); }
+    catch (err) { toast(err.message, 'err'); }
   };
   $('#ax').onsubmit = e => {
     e.preventDefault();
