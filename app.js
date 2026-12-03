@@ -57,7 +57,7 @@ function testAvg(c, st, period) {
 function screenSetup() {
   $('#app').innerHTML = `
     <div class="card narrow">
-      <h1>Βαθμολόγιο</h1>
+      <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
       <p>Τα στοιχεία των μαθητών σας μένουν <b>μόνο σε αυτή τη συσκευή</b>, κρυπτογραφημένα με τον κωδικό σας. Δεν στέλνονται πουθενά.</p>
       <form id="f">
         <label>Ονοματεπώνυμο εκπαιδευτικού <input name="name" required autocomplete="name"></label>
@@ -87,7 +87,7 @@ function screenSetup() {
 function screenUnlock() {
   $('#app').innerHTML = `
     <div class="card narrow">
-      <h1>Βαθμολόγιο</h1>
+      <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
       <form id="f">
         <label>Κωδικός <input name="p" type="password" required autofocus autocomplete="current-password"></label>
         <button class="primary">Άνοιγμα</button>
@@ -111,7 +111,7 @@ function render() {
   if (!store.isOpen() || !S) return store.exists().then(x => x ? screenUnlock() : screenSetup());
   $('#app').innerHTML = `
     <header class="top">
-      <b>Βαθμολόγιο</b><span class="muted small ell">${h(S.teacher.name)}</span>
+      <div class="brand"><b>Πύλη Εκπαιδευτικών</b><small>2ο ΕΠΑΛ Κομοτηνής</small></div><span class="muted small ell who">${h(S.teacher.name)}</span>
       <button id="lock" class="ghost" title="Κλείδωμα" aria-label="Κλείδωμα">🔒</button>
     </header>
     <nav class="tabs">${Object.entries(TABS).map(([k, l]) => `<button data-v="${k}" class="${k === UI.view ? 'on' : ''}">${l}</button>`).join('')}</nav>
@@ -655,7 +655,7 @@ function viewSettings() {
       .sort((a, b) => a.date.localeCompare(b.date) || (a.surname + a.first).localeCompare(b.surname + b.first, 'el'));
     download(`apousies_${from}_${to}.xls`, buildAbsencesXls(rows));
   };
-  $('#exp').onclick = async () => download(`vathmologio-${today()}.tapp`, await store.exportBackup(S), 'application/json');
+  $('#exp').onclick = async () => download(`pyli-ekpaideutikon-${today()}.tapp`, await store.exportBackup(S), 'application/json');
   $('#imp').onclick = () => restoreFlow(false);
   $('#wipe').onclick = async () => {
     if (prompt('Θα διαγραφούν οριστικά όλα τα δεδομένα από αυτή τη συσκευή. Γράψτε ΔΙΑΓΡΑΦΗ για επιβεβαίωση.') !== 'ΔΙΑΓΡΑΦΗ') return;

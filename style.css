@@ -157,3 +157,12 @@ input.err { border-color: var(--err); outline: 2px solid var(--err); }
   .qzpage .gr { border: .4mm solid #000; border-radius: 1.2mm; font-size: 8.5pt; padding: 1.2mm 2mm; }
   .qzpage .id { font-size: 6.5pt; text-align: right; }
 }
+/* τίτλος εφαρμογής */
+.brand { display: flex; flex-direction: column; line-height: 1.15; }
+.brand small { font-size: .72rem; font-weight: 400; color: var(--muted); letter-spacing: .02em; }
+h1.brand small { font-size: .85rem; margin-top: .2rem; }
+.top .who { margin-left: auto; }
+.top .who + button { margin-left: .3rem; }
+.brand b { white-space: nowrap; }
+.top .who { min-width: 0; text-align: right; }
+@media (max-width: 420px) { .top .who { display: none; } .top .brand + button, .top button#lock { margin-left: auto; } }
