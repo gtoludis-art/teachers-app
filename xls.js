@@ -92,12 +92,12 @@ export async function fillGradeTemplate(file, colIndex, grades) {
  * Απουσίες για τη «Μαζική εισαγωγή απουσιών από Excel» του myschool.
  * Μία γραμμή ανά μαθητή και ημέρα. Στήλες κατά τον οδηγό του myschool: 2 ΑΜ, 6 Σύνολο απουσιών,
  * 7 Αιτία αδικαιολόγητης, 8 Σύνολο δικαιολογημένων, 9 Τύπος δικαιολόγησης, 10 Ημ/νία (ΗΗ/ΜΜ/ΕΕ)· εισαγωγή από τη γραμμή 2.
- * rows: [{ am, surname, first, date, count }]
+ * rows: [{ am, surname, first, date, count, cause }] — cause 1 = προφορική παρατήρηση με ωριαία απομάκρυνση
  */
 export function buildAbsencesXls(rows) {
   const head = ['Α/Α', 'Αριθμός Μητρώου', 'Επώνυμο Μαθητή', 'Όνομα Μαθητή', 'Όνομα Μητέρας', 'Σ',
     'Αιτία αδικαιολόγητης απουσίας', 'Δ', 'Τύπος Δικαιολόγησης', 'Ημ/νία Απουσιών (μορφή ΗΗ/ΜΜ/ΕΕ)'];
-  const data = rows.map((r, i) => [i + 1, Number(r.am), r.surname, r.first, '', r.count, '', 0, '', fmtDateShort(r.date)]);
+  const data = rows.map((r, i) => [i + 1, Number(r.am), r.surname, r.first, '', r.count, r.cause ? Number(r.cause) : '', '', '', fmtDateShort(r.date)]);
   const ws = X().utils.aoa_to_sheet([head, ...data]);
   ws['!cols'] = [6, 16, 22, 18, 18, 5, 22, 5, 18, 18].map(w => ({ wch: w }));
   const wb = X().utils.book_new();

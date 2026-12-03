@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f5f99">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<title>Συγχώνευση βαθμολογιών – καταχωρητής</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>Συγχώνευση βαθμολογιών</h1>
+    <p class="small">Για τον <b>καταχωρητή</b>: ενώνει τα αρχεία βαθμολογίας που έδωσαν οι καθηγητές για <b>μία τάξη</b> σε ένα αρχείο για το myschool.
+      Όλα γίνονται σε αυτόν τον υπολογιστή· τα αρχεία δεν στέλνονται πουθενά και δεν αποθηκεύεται τίποτα.</p>
+    <ol class="small">
+      <li>Διαλέξτε όλα τα αρχεία των καθηγητών <b>της ίδιας τάξης</b> (μπορείτε να διαλέξετε πολλά μαζί).</li>
+      <li>Ελέγξτε τη σύνοψη και τυχόν διαφορές.</li>
+      <li>Κατεβάστε το ενιαίο αρχείο και ανεβάστε το στο myschool.</li>
+    </ol>
+    <p class="row"><button class="primary" id="pick">Διαλέξτε αρχεία…</button><a href="./">← Στο βαθμολόγιο</a></p>
+  </div>
+  <div id="out"></div>
+</main>
+<script src="vendor/xlsx.full.min.js"></script>
+<script type="module" src="merge.js"></script>
+</body>
+</html>

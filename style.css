@@ -95,3 +95,6 @@ input.err { border-color: var(--err); outline: 2px solid var(--err); }
   .sheet .sign { margin: 1.2cm 0 0 auto; width: 7cm; text-align: center; break-inside: avoid; }
   .sheet .sign .line { height: 1.6cm; }
 }
+.roll .st.rem { background: #fff3d6; border-color: var(--warn); color: var(--warn); }
+@media (prefers-color-scheme: dark) { .roll .st.rem { background: #3a2c12; } }
+.warnbox { border-color: var(--warn); }

@@ -135,7 +135,7 @@ function coursePicker() {
       ${h(c.title)} <span class="muted">${h(c.secs.map(id => sec(id)?.name).join(', '))}</span></button>`).join('')}</div>`;
 }
 function bindCoursePicker() {
-  $$('[data-course]').forEach(b => b.onclick = () => { UI.courseId = b.dataset.course; UI.testId = null; UI.lessonId = null; UI.tmpSecs = null; UI.tmpAbs = null; render(); });
+  $$('[data-course]').forEach(b => b.onclick = () => { UI.courseId = b.dataset.course; UI.testId = null; UI.lessonId = null; UI.tmpSecs = null; UI.tmpAbs = null; UI.tmpRem = null; render(); });
 }
 
 /* ================= Απουσίες ================= */
@@ -148,6 +148,7 @@ function viewRoll() {
   const secsSel = edit?.secs || UI.tmpSecs || c.secs;
   const list = studentsOfSecs(secsSel);
   const absent = new Set(edit?.absent || UI.tmpAbs || []);
+  const removed = new Set(edit?.removed || UI.tmpRem || []);   // ωριαία απομάκρυνση (μετρά και ως απουσία)
   const recent = S.lessons.filter(l => l.courseId === c.id).sort((a, b) => (b.date + b.hour).localeCompare(a.date + a.hour));
 
   $('#main').innerHTML = `${pick}
@@ -159,10 +160,10 @@ function viewRoll() {
       </div>
       ${c.secs.length > 1 ? `<div class="row small">Τμήματα αυτής της ώρας: ${c.secs.map(id => `
         <label class="inline"><input type="checkbox" class="rSec" value="${id}" ${secsSel.includes(id) ? 'checked' : ''}> ${h(sec(id)?.name)}</label>`).join('')}</div>` : ''}
-      <p class="muted small">Πατήστε όσους <b>λείπουν</b>. Οι υπόλοιποι μετρούν παρόντες.</p>
+      <p class="muted small">Πατήστε όσους <b>λείπουν</b> (1 πάτημα = απών, 2 = ωριαία απομάκρυνση, 3 = παρών).</p>
       <ul class="roll">${list.map((s, i) => `
-        <li><button class="st ${absent.has(s.am) ? 'abs' : ''}" data-am="${s.am}" aria-pressed="${absent.has(s.am)}">
-          <span class="n">${i + 1}</span><span class="nm">${h(fullName(s))}</span><span class="mk">${absent.has(s.am) ? 'Απών' : ''}</span></button></li>`).join('')}</ul>
+        <li><button class="st ${removed.has(s.am) ? 'abs rem' : absent.has(s.am) ? 'abs' : ''}" data-am="${s.am}" aria-pressed="${absent.has(s.am)}">
+          <span class="n">${i + 1}</span><span class="nm">${h(fullName(s))}</span><span class="mk">${removed.has(s.am) ? 'Απομάκρυνση' : absent.has(s.am) ? 'Απών' : ''}</span></button></li>`).join('')}</ul>
       <p class="row"><button class="primary" id="rSave">Αποθήκευση ώρας</button>
         <span class="muted small" id="rCount"></span>
         ${edit ? '<button id="rCancel">Άκυρο</button><button class="danger" id="rDel">Διαγραφή ώρας</button>' : ''}</p>
@@ -171,7 +172,7 @@ function viewRoll() {
       <h2>Ώρες που καταγράψατε <span class="muted small">${recent.length}</span></h2>
       ${recent.length ? `<table class="grid"><thead><tr><th>Ημερομηνία</th><th>Ώρα</th><th>Απόντες</th><th></th></tr></thead><tbody>
         ${recent.slice(0, 40).map(l => `<tr><td>${dayName(l.date).slice(0, 3)} ${fmtDate(l.date)}</td><td>${l.hour ? l.hour + 'η' : '—'}</td>
-          <td class="small">${l.absent.length ? l.absent.map(am => h(S.students.find(s => s.am === am)?.surname || am)).join(', ') : '<span class="muted">κανείς</span>'}</td>
+          <td class="small">${l.absent.length ? l.absent.map(am => h(S.students.find(s => s.am === am)?.surname || am) + ((l.removed || []).includes(am) ? ' (απομ.)' : '')).join(', ') : '<span class="muted">κανείς</span>'}</td>
           <td><button class="link" data-edit="${l.id}">Διόρθωση</button></td></tr>`).join('')}
       </tbody></table>` : '<p class="muted">Καμία ακόμα.</p>'}
     </div>
@@ -180,9 +181,11 @@ function viewRoll() {
   const count = () => { $('#rCount').textContent = `Απόντες: ${$$('.st.abs').length} / ${$$('.st').length}`; };
   count();
   $$('.st').forEach(b => b.onclick = () => {
-    const on = b.classList.toggle('abs');
-    b.setAttribute('aria-pressed', on);
-    $('.mk', b).textContent = on ? 'Απών' : '';
+    // κύκλος: παρών → απών → ωριαία απομάκρυνση → παρών
+    const st = b.classList.contains('rem') ? 0 : b.classList.contains('abs') ? 2 : 1;
+    b.classList.toggle('abs', st > 0); b.classList.toggle('rem', st === 2);
+    b.setAttribute('aria-pressed', st > 0);
+    $('.mk', b).textContent = ['', 'Απών', 'Απομάκρυνση'][st];
     count();
   });
   $('#rDate').onchange = e => { UI.rollDate = e.target.value; };
@@ -191,20 +194,20 @@ function viewRoll() {
     const chosen = $$('.rSec').filter(i => i.checked).map(i => i.value);
     if (!chosen.length) { x.checked = true; return; }
     // ξαναζωγραφίζουμε τη λίστα με τα επιλεγμένα τμήματα, κρατώντας όσους σημειώθηκαν απόντες
-    const keepAbs = $$('.st.abs').map(b => b.dataset.am);
-    if (edit) { edit.secs = chosen; edit.absent = keepAbs; } else { UI.tmpSecs = chosen; UI.tmpAbs = keepAbs; }
+    const keepAbs = $$('.st.abs').map(b => b.dataset.am), keepRem = $$('.st.rem').map(b => b.dataset.am);
+    if (edit) { edit.secs = chosen; edit.absent = keepAbs; edit.removed = keepRem; } else { UI.tmpSecs = chosen; UI.tmpAbs = keepAbs; UI.tmpRem = keepRem; }
     render();
   });
   $('#rSave').onclick = async () => {
     const d = $('#rDate').value, hr = $('#rHour').value;
     if (!d) return toast('Διαλέξτε ημερομηνία.', 'err');
-    const abs = $$('.st.abs').map(b => b.dataset.am);
+    const abs = $$('.st.abs').map(b => b.dataset.am), rem = $$('.st.rem').map(b => b.dataset.am);
     const secs = $$('.rSec').length ? $$('.rSec').filter(i => i.checked).map(i => i.value) : c.secs;
     const clash = S.lessons.find(l => l.courseId === c.id && l.date === d && hr && String(l.hour) === String(hr) && l.id !== edit?.id);
     if (clash && !confirm(`Υπάρχει ήδη καταγραφή για ${fmtDate(d)}, ${hr}η ώρα. Να αποθηκευτεί κι αυτή;`)) return;
-    if (edit) Object.assign(edit, { date: d, hour: hr ? Number(hr) : null, absent: abs, secs });
-    else S.lessons.push({ id: uid(), courseId: c.id, date: d, hour: hr ? Number(hr) : null, absent: abs, secs });
-    UI.lessonId = null; UI.rollHour = hr ? String(Math.min(7, Number(hr) + 1)) : ''; UI.rollDate = d; UI.tmpSecs = null; UI.tmpAbs = null;
+    if (edit) Object.assign(edit, { date: d, hour: hr ? Number(hr) : null, absent: abs, removed: rem, secs });
+    else S.lessons.push({ id: uid(), courseId: c.id, date: d, hour: hr ? Number(hr) : null, absent: abs, removed: rem, secs });
+    UI.lessonId = null; UI.rollHour = hr ? String(Math.min(7, Number(hr) + 1)) : ''; UI.rollDate = d; UI.tmpSecs = null; UI.tmpAbs = null; UI.tmpRem = null;
     await persist(); toast(`Αποθηκεύτηκε · απόντες: ${abs.length}`); render();
   };
   $$('[data-edit]').forEach(b => b.onclick = () => { UI.lessonId = b.dataset.edit; render(); window.scrollTo(0, 0); });
@@ -580,12 +583,16 @@ function viewSettings() {
     </div>
     <div class="card">
       <h2>Απουσίες για myschool</h2>
-      <p class="small">Αρχείο για τη «Μαζική εισαγωγή απουσιών από Excel»: μία γραμμή ανά μαθητή και ημέρα, με τις ώρες απουσίας από <b>όλα</b> τα μαθήματά σας (Σύνολο απουσιών), ως αδικαιολόγητες. Στο myschool αφήστε τις προτεινόμενες στήλες (ΑΜ = 2, Σύνολο = 6, … Ημ/νία = 10, από τη γραμμή 2).</p>
+      <p class="small">Αρχείο για τη «Μαζική εισαγωγή απουσιών από Excel»: μία γραμμή ανά μαθητή και ημέρα, με τις ώρες απουσίας από <b>όλα</b> τα μαθήματά σας (Σύνολο απουσιών), ως αδικαιολόγητες· οι ωριαίες απομακρύνσεις σε χωριστή γραμμή με Αιτία = 1. Τις δικαιολογήσεις τις κάνει ο υπεύθυνος τμήματος στο myschool. Στο myschool αφήστε τις προτεινόμενες στήλες (ΑΜ = 2, Σύνολο = 6, … Ημ/νία = 10, από τη γραμμή 2).</p>
       <form id="ax" class="row">
         <label>Από <input type="date" name="from" value="${today()}" required></label>
         <label>Έως <input type="date" name="to" value="${today()}" required></label>
         <button class="primary">⬇ Αρχείο απουσιών</button>
       </form>
+    </div>
+    <div class="card">
+      <h2>Για τον καταχωρητή</h2>
+      <p class="small">Ο καταχωρητής ενώνει τα αρχεία βαθμολογίας όλων των καθηγητών μιας τάξης σε ένα, για το myschool: <a href="merge.html">Συγχώνευση βαθμολογιών →</a></p>
     </div>
     <div class="card">
       <h2>Αντίγραφο ασφαλείας / μεταφορά</h2>
@@ -614,11 +621,12 @@ function viewSettings() {
     const agg = new Map();
     for (const l of S.lessons) {
       if (l.date < from || l.date > to) continue;
-      for (const am of l.absent) { const k = am + '|' + l.date; agg.set(k, (agg.get(k) || 0) + 1); }
+      // απλές απουσίες και ωριαίες απομακρύνσεις (αιτία 1) σε χωριστές γραμμές
+      for (const am of l.absent) { const k = am + '|' + l.date + '|' + ((l.removed || []).includes(am) ? 1 : ''); agg.set(k, (agg.get(k) || 0) + 1); }
     }
     if (!agg.size) return toast('Δεν υπάρχουν απουσίες σε αυτό το διάστημα.', 'warn');
-    const rows = [...agg].map(([k, count]) => { const [am, date] = k.split('|'); const st = S.students.find(s => s.am === am) || { surname: '', first: '' };
-      return { am, surname: st.surname, first: st.first, date, count }; })
+    const rows = [...agg].map(([k, count]) => { const [am, date, cause] = k.split('|'); const st = S.students.find(s => s.am === am) || { surname: '', first: '' };
+      return { am, surname: st.surname, first: st.first, date, count, cause }; })
       .sort((a, b) => a.date.localeCompare(b.date) || (a.surname + a.first).localeCompare(b.surname + b.first, 'el'));
     download(`apousies_${from}_${to}.xls`, buildAbsencesXls(rows));
   };
