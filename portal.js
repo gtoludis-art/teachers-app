@@ -31,6 +31,9 @@ const device = () => {
   return `Εφαρμογή · ${os}`;
 };
 
+/** Γενική κλήση στο API της Πύλης με το κλειδί σύνδεσης (π.χ. για το Coffee corner) */
+export const portalApi = (S, a, opts = {}) => call(a, { ...opts, token: portalOf(S).token });
+
 /** Σύνδεση στην Πύλη χωρίς δεδομένα συσκευής (και για νέα συσκευή πριν υπάρξουν δεδομένα). Επιστρέφει {token, user} ή null. */
 export async function portalLogin(username, password, askCode) {
   let j = await call('login', { method: 'POST', body: { username, password, device: device() } });

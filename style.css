@@ -288,3 +288,13 @@ dialog.pick .list button { text-align: left; }
 /* αλλαγή ημέρας που περιμένει απάντηση */
 .card.ask { border: 2px solid var(--warn); }
 #portalCard h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
+/* ☕ Coffee corner */
+.cf-t { display: flex; flex-direction: column; gap: .25rem; width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.cf-t.pin { border: 2px solid #c9a227; }
+.cf-ex { overflow-wrap: anywhere; }
+.cf-p.first { border-width: 2px; }
+.cf-p.hid { opacity: .7; border-style: dashed; }
+.cf-acts { gap: .4rem; margin: .3rem 0 0; }
+.cf-prev { white-space: pre-wrap; background: rgba(127,127,127,.1); border-radius: 8px; padding: .5rem .7rem; }
+.primary-sum { cursor: pointer; font-weight: 600; color: var(--accent, #1f5f99); margin: .3rem 0; }
+dialog.card { max-width: 32rem; }
