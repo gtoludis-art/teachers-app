@@ -3,7 +3,8 @@ import { $, $$, h, uid, upper, fullName, byName, today, fmtDate, dayName, period
 import { parseStudentList, parseGradeTemplate, fillGradeTemplate, buildAbsencesXls } from './xls.js';
 import { quizSection, stopCamera } from './quizui.js';
 import { viewLeaves, stopScan } from './leavesui.js';
-import { viewToday, settingsCard, bindSettingsCard, autoSync, connected } from './portal.js';
+import { viewToday, settingsCard, bindSettingsCard, autoSync, connected, portalOf, portalLogin } from './portal.js';
+import { initCloud, schedule, syncNow, status as cloudStatus, cloudOn, enable as cloudEnable, disable as cloudDisable, joinOther, fetchRemote, adoptRemote, wrapsChanged, pending as cloudPending } from './cloud.js';
 
 /* ================= δεδομένα ================= */
 const EMPTY = () => ({
@@ -31,7 +32,7 @@ function migrate(d) {
   d.portal ||= { token: '', user: null, data: null, syncedAt: '', map: {} };
   return d;
 }
-const persist = () => store.save(S);
+const persist = async () => { await store.save(S); schedule(); };   // κάθε αποθήκευση → συγχρονισμός σε λίγα δευτερόλεπτα
 
 const sec = id => S.sections.find(s => s.id === id);
 const course = id => S.courses.find(c => c.id === id);
@@ -72,8 +73,10 @@ function screenSetup() {
         <p class="muted small">Στο επόμενο βήμα θα πάρετε έναν <b>κωδικό ανάκτησης</b>, για την περίπτωση που ξεχάσετε τον κωδικό.</p>
         <button class="primary">Δημιουργία</button>
       </form>
-      <p class="muted small">Έχετε ήδη αντίγραφο από άλλη συσκευή; <button class="link" id="restore">Επαναφορά από αντίγραφο</button></p>
+      <p class="small"><b>Έχετε ήδη την εφαρμογή σε άλλη συσκευή;</b> <button class="link" id="fromPortal">Φέρτε τα δεδομένα σας μέσω της Πύλης</button></p>
+      <p class="muted small">ή <button class="link" id="restore">επαναφορά από αρχείο αντιγράφου</button></p>
     </div>`;
+  $('#fromPortal').onclick = screenFromPortal;
   $('#f').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -116,6 +119,74 @@ async function screenUnlock() {
   };
 }
 
+// νέα συσκευή: σύνδεση στην Πύλη → κατέβασμα του κρυπτογραφημένου πακέτου → άνοιγμα με τον κωδικό της εφαρμογής
+function screenFromPortal() {
+  let P = null, remote = null;
+  const step1 = () => {
+    $('#app').innerHTML = `
+      <div class="card narrow">
+        <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
+        <h2>Δεδομένα από άλλη συσκευή</h2>
+        <p class="small">Πρέπει στην άλλη συσκευή να είναι ενεργός ο <b>συγχρονισμός συσκευών</b> (Ρυθμίσεις). Συνδεθείτε με τα στοιχεία της Πύλης:</p>
+        <form id="f">
+          <label>Όνομα χρήστη <input name="u" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+          <label>Κωδικός Πύλης <input name="p" type="password" required autocomplete="current-password"></label>
+          <button class="primary">Σύνδεση</button>
+        </form>
+        <p><button class="link" id="back">← Πίσω</button></p>
+      </div>`;
+    $('#back').onclick = () => render();
+    $('#f').onsubmit = async e => {
+      e.preventDefault();
+      const f = new FormData(e.target), btn = $('button', e.target);
+      btn.disabled = true;
+      try {
+        const r = await portalLogin(String(f.get('u')).trim(), String(f.get('p')),
+          async () => (prompt('Ο 6ψήφιος κωδικός από την εφαρμογή επαλήθευσης:') || '').replace(/\s/g, ''));
+        if (!r) { btn.disabled = false; return; }
+        P = { token: r.token, user: r.user, data: null, syncedAt: '', map: {} };
+        remote = await fetchRemote(P.token);
+        if (!remote.data) { btn.disabled = false; return toast('Δεν βρέθηκαν δεδομένα στην Πύλη. Ενεργοποιήστε πρώτα τον συγχρονισμό στην άλλη συσκευή.', 'warn'); }
+        step2();
+      } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
+    };
+  };
+  const step2 = () => {
+    $('#app').innerHTML = `
+      <div class="card narrow">
+        <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
+        <h2>Βρέθηκαν τα δεδομένα σας</h2>
+        <p class="small">Τελευταία αλλαγή: ${remote.updated_at ? h(new Date(remote.updated_at.replace(' ', 'T')).toLocaleString('el-GR')) : '—'}${remote.device ? ' · ' + h(remote.device) : ''}</p>
+        <form id="f">
+          <label>Κωδικός της εφαρμογής (όπως στην άλλη συσκευή) ή κωδικός ανάκτησης <input name="p" type="password" required autocomplete="current-password"></label>
+          <button class="primary">Άνοιγμα</button>
+        </form>
+        <p class="muted small">Ο κωδικός της εφαρμογής δεν είναι απαραίτητα ίδιος με της Πύλης· είναι αυτός που ορίσατε στην πρώτη συσκευή.</p>
+      </div>`;
+    $('#f').onsubmit = async e => {
+      e.preventDefault();
+      try {
+        const via = await adoptRemote(remote, String(new FormData(e.target).get('p')), P);
+        if (via === 'rec') await askNewPassword();
+        toast('Τα δεδομένα ήρθαν. Ο συγχρονισμός είναι ενεργός.');
+        opened();
+      } catch (err) { toast(err.message, 'err'); }
+    };
+  };
+  step1();
+}
+
+async function askNewPassword() {
+  let p1;
+  while (true) {
+    p1 = prompt('Ανοίξατε με τον κωδικό ανάκτησης. Ορίστε νέο κωδικό (τουλάχιστον 8 χαρακτήρες):');
+    if (p1 && p1.length >= 8 && prompt('Ξανά ο νέος κωδικός:') === p1) break;
+    toast('Ο κωδικός πρέπει να έχει 8+ χαρακτήρες και να ταιριάζει.', 'warn');
+  }
+  await store.setPassword(p1);
+  wrapsChanged();
+}
+
 // ξεκλείδωμα με τον κωδικό ανάκτησης και ορισμός νέου κωδικού
 async function screenForgot() {
   const has = await store.recInfo();
@@ -143,6 +214,7 @@ async function screenForgot() {
     try {
       S = migrate(await store.recUnlock(String(f.get('code'))));
       await store.setPassword(String(f.get('p1')));
+      wrapsChanged();
       toast('Ο νέος κωδικός ορίστηκε.');
       opened();
     } catch (err) { toast(err.message, 'err'); }
@@ -184,20 +256,50 @@ function render() {
   $('#app').innerHTML = `
     <header class="top">
       <div class="brand"><b>Πύλη Εκπαιδευτικών</b><small>2ο ΕΠΑΛ Κομοτηνής</small></div><span class="muted small ell who">${h(S.teacher.name)}</span>
+      <button id="cloud" class="ghost" hidden></button>
       <button id="lock" class="ghost" title="Κλείδωμα" aria-label="Κλείδωμα">🔒</button>
     </header>
     <nav class="tabs">${Object.entries(TABS).map(([k, l]) => `<button data-v="${k}" class="${k === UI.view ? 'on' : ''}">${l}</button>`).join('')}</nav>
     <main id="main"></main>
     <div id="print" aria-hidden="true"></div>`;
   $('#lock').onclick = lock;
+  $('#cloud').onclick = () => syncNow();
+  cloudBadge();
   $$('.tabs button').forEach(b => b.onclick = () => { UI.view = b.dataset.v; UI.back = null; UI.sub = null; UI.testId = null; UI.lessonId = null; render(); });
   ({ today: () => viewToday({ S, persist, UI, openRoll, goSettings: () => { UI.view = 'settings'; render(); } }), roll: viewRoll, tests: viewTests, grades: viewGrades, classes: viewClasses, leaves: () => viewLeaves({ S, persist }), settings: viewSettings })[UI.view]();
 }
 
-function lock() { store.lock(); S = null; render(); }
+async function lock() {
+  if (cloudOn(S) && cloudPending()) { try { await syncNow(); } catch { /* θα γίνει στο επόμενο άνοιγμα */ } }
+  store.lock(); S = null; render();
+}
+
+// ένδειξη συγχρονισμού στην κεφαλίδα
+function cloudBadge() {
+  const b = $('#cloud'); if (!b) return;
+  if (!cloudOn(S)) { b.hidden = true; return; }
+  b.hidden = false;
+  const st = cloudStatus.state;
+  b.textContent = st === 'busy' ? '⟳' : st === 'error' ? '⚠' : '☁';
+  b.title = st === 'error' ? cloudStatus.error : st === 'busy' ? 'Συγχρονισμός…' : cloudStatus.at ? 'Συγχρονίστηκε ' + new Date(cloudStatus.at).toLocaleTimeString('el-GR') : 'Συγχρονισμός συσκευών';
+  b.setAttribute('aria-label', b.title);
+}
+
+initCloud({
+  getS: () => S, setS: x => { S = x; }, save: () => store.save(S), migrate,
+  onChange: dataChanged => {
+    cloudBadge();
+    if (UI.view === 'settings' && !dataChanged && $('#cloudBox')) fillCloudBox();
+    if (!dataChanged) return;
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#main')) toast('Ήρθαν αλλαγές από την άλλη συσκευή σας.');
+    else render();
+  },
+});
 
 // μετά το ξεκλείδωμα: αρχική οθόνη και σιωπηλή ενημέρωση από την Πύλη
 function opened() {
+  schedule(300);
   store.recInfo().then(r => { if (!r && store.isOpen()) toast('Δεν έχετε κωδικό ανάκτησης — δημιουργήστε τον στις Ρυθμίσεις.', 'warn'); });
   UI.view = connected(S) || S.portal?.data ? 'today' : S.courses.length ? 'roll' : 'classes';
   render();
@@ -692,6 +794,10 @@ function viewSettings() {
       <div id="bioBox" class="small muted">…</div>
     </div>
     <div class="card">
+      <h2>Συγχρονισμός συσκευών</h2>
+      <div id="cloudBox" class="small">…</div>
+    </div>
+    <div class="card">
       <h2>Κωδικός ανάκτησης</h2>
       <div id="recBox" class="small">…</div>
     </div>
@@ -750,6 +856,7 @@ function viewSettings() {
       };
     }
   })();
+  fillCloudBox();
   (async () => {
     const box = $('#recBox'); if (!box) return;
     const r = await store.recInfo();
@@ -760,14 +867,14 @@ function viewSettings() {
         <button class="primary" id="recNew">Δημιουργία κωδικού ανάκτησης</button>`;
     $('#recNew').onclick = async () => {
       if (r && !confirm('Ο τωρινός κωδικός ανάκτησης θα πάψει να ισχύει (και στα επόμενα αντίγραφα). Συνέχεια;')) return;
-      try { screenRecovery(await store.recCreate(), false); } catch (err) { toast(err.message, 'err'); }
+      try { const code = await store.recCreate(); wrapsChanged(); screenRecovery(code, false); } catch (err) { toast(err.message, 'err'); }
     };
   })();
   $('#pw').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
     if (f.get('p1') !== f.get('p2')) return toast('Οι νέοι κωδικοί δεν ταιριάζουν.', 'err');
-    try { await store.changePassword(String(f.get('old')), String(f.get('p1'))); e.target.reset(); toast('Ο κωδικός άλλαξε.'); render(); }
+    try { await store.changePassword(String(f.get('old')), String(f.get('p1'))); wrapsChanged(); e.target.reset(); toast('Ο κωδικός άλλαξε' + (cloudOn(S) ? ' — και στις άλλες συσκευές σας μετά τον συγχρονισμό.' : '.')); render(); }
     catch (err) { toast(err.message, 'err'); }
   };
   $('#ax').onsubmit = e => {
@@ -793,6 +900,43 @@ function viewSettings() {
   };
 }
 
+function fillCloudBox() {
+  const box = $('#cloudBox'); if (!box) return;
+  const P = portalOf(S);
+  if (!P.token) {
+    box.innerHTML = '<p>Για να έχετε τα ίδια δεδομένα σε κινητό και υπολογιστή, συνδεθείτε πρώτα με την Πύλη (παραπάνω).</p>';
+    return;
+  }
+  if (!P.cloud) {
+    box.innerHTML = `<p>Κινητό και υπολογιστής κρατούν τα ίδια δεδομένα αυτόματα. Τα δεδομένα ανεβαίνουν στην Πύλη <b>κρυπτογραφημένα σε αυτή τη συσκευή</b> με το κλειδί σας· η Πύλη και ο διαχειριστής <b>δεν μπορούν να τα διαβάσουν</b>. Λειτουργεί και ως αυτόματο αντίγραφο ασφαλείας.</p>
+      <p><button class="primary" id="cOn">Ενεργοποίηση</button></p>
+      <p class="muted small">Στη δεύτερη συσκευή: ανοίξτε την εφαρμογή και επιλέξτε «Φέρτε τα δεδομένα σας μέσω της Πύλης».</p>`;
+    $('#cOn').onclick = async () => { await cloudEnable(S); toast(cloudStatus.state === 'error' ? cloudStatus.error : 'Ο συγχρονισμός ενεργοποιήθηκε.', cloudStatus.state === 'error' ? 'err' : 'ok'); render(); };
+    return;
+  }
+  const st = cloudStatus;
+  box.innerHTML = `<p>${st.state === 'error' ? `<span class="warnc">⚠ ${h(st.error)}</span>` : st.state === 'busy' ? 'Συγχρονισμός…' : `<span class="okc">✓ Ενεργός</span>${st.at ? ' · τελευταίος ' + new Date(st.at).toLocaleString('el-GR') : ''}`}</p>
+    ${st.mismatch ? `<p>Η άλλη συσκευή σας στήθηκε χωριστά, με δικό της κλειδί. Για να ενωθούν, γράψτε τον <b>κωδικό της εφαρμογής της άλλης συσκευής</b>: τα δεδομένα των δύο θα συνδυαστούν και αυτή η συσκευή θα ανοίγει πλέον με εκείνον τον κωδικό.</p>
+      <p><button class="primary" id="cJoin">Ένωση με την άλλη συσκευή</button></p>` : ''}
+    <p class="row"><button id="cNow">Συγχρονισμός τώρα</button><button id="cOff">Απενεργοποίηση</button></p>
+    <p class="muted small">Οι αλλαγές ανεβαίνουν λίγα δευτερόλεπτα μετά την αποθήκευση· της άλλης συσκευής έρχονται όταν ανοίγετε την εφαρμογή και κάθε 2 λεπτά.</p>`;
+  $('#cNow').onclick = async () => { await syncNow(); fillCloudBox(); if (cloudStatus.state === 'ok') toast('Συγχρονίστηκε.'); };
+  $('#cOff').onclick = async () => {
+    if (!confirm('Απενεργοποίηση του συγχρονισμού σε αυτή τη συσκευή;')) return;
+    const del = confirm('Να σβηστούν και τα κρυπτογραφημένα δεδομένα από την Πύλη;\n\nΟΚ = σβήσιμο (οι άλλες συσκευές σας σταματούν να συγχρονίζονται)\nΆκυρο = παραμένουν');
+    try { await cloudDisable(S, del); toast('Ο συγχρονισμός απενεργοποιήθηκε.'); } catch (err) { toast(err.message, 'err'); }
+    render();
+  };
+  if ($('#cJoin')) $('#cJoin').onclick = async () => {
+    const pw = prompt('Κωδικός της εφαρμογής της άλλης συσκευής (ή ο κωδικός ανάκτησής της):'); if (!pw) return;
+    try {
+      const via = await joinOther(pw);
+      if (via === 'rec') await askNewPassword();
+      toast('Οι συσκευές ενώθηκαν.'); render();
+    } catch (err) { toast(err.message, 'err'); }
+  };
+}
+
 async function restoreFlow(fromSetup) {
   const file = await pickFile('.tapp,application/json'); if (!file) return;
   if (!fromSetup && !confirm('Τα δεδομένα αυτής της συσκευής θα αντικατασταθούν από το αντίγραφο. Συνέχεια;')) return;
@@ -801,15 +945,7 @@ async function restoreFlow(fromSetup) {
     // ο κωδικός και ο κωδικός ανάκτησης της συσκευής γίνονται ίδιοι με του αντιγράφου
     const r = await store.restoreBackup(await file.text(), pw);
     S = migrate(r.data);
-    if (r.via === 'rec') {
-      let p1;
-      while (true) {
-        p1 = prompt('Ανοίξατε με τον κωδικό ανάκτησης. Ορίστε νέο κωδικό (τουλάχιστον 8 χαρακτήρες):');
-        if (p1 && p1.length >= 8 && prompt('Ξανά ο νέος κωδικός:') === p1) break;
-        toast('Ο κωδικός πρέπει να έχει 8+ χαρακτήρες και να ταιριάζει.', 'warn');
-      }
-      await store.setPassword(p1);
-    }
+    if (r.via === 'rec') await askNewPassword();
     toast('Η επαναφορά ολοκληρώθηκε.');
     if (!(await store.recInfo())) return screenRecovery(await store.recCreate(), true);   // παλιό αντίγραφο χωρίς κωδικό ανάκτησης
     render();

@@ -1,6 +1,6 @@
 // Σύνδεση με την Πύλη (2epalkomotini-portal.edu.gr).
 // Από την Πύλη έρχονται ΜΟΝΟ στοιχεία του σχολείου: πρόγραμμα, εφημερίες, ανακοινώσεις, διαγωνίσματα.
-// Προς την Πύλη δεν στέλνεται τίποτα για μαθητές. Το token φυλάγεται κρυπτογραφημένο μαζί με τα υπόλοιπα δεδομένα.
+// Προς την Πύλη δεν στέλνεται τίποτα για μαθητές σε αναγνώσιμη μορφή (μόνο η κρυπτογραφημένη θυρίδα συγχρονισμού). Το token φυλάγεται κρυπτογραφημένο μαζί με τα υπόλοιπα δεδομένα.
 import { $, $$, h, upper, today, fmtDate, dayName, toast } from './util.js';
 
 export const PORTAL = 'https://2epalkomotini-portal.edu.gr';
@@ -31,19 +31,34 @@ const device = () => {
   return `Εφαρμογή · ${os}`;
 };
 
-/** Σύνδεση: όνομα χρήστη/κωδικός της Πύλης (+ 6ψήφιος για τη Διεύθυνση). Επιστρέφει true αν συνδέθηκε. */
-export async function login(S, persist, username, password, askCode) {
+/** Σύνδεση στην Πύλη χωρίς δεδομένα συσκευής (και για νέα συσκευή πριν υπάρξουν δεδομένα). Επιστρέφει {token, user} ή null. */
+export async function portalLogin(username, password, askCode) {
   let j = await call('login', { method: 'POST', body: { username, password, device: device() } });
   if (j.mfa) {
     const code = await askCode();
-    if (!code) return false;
+    if (!code) return null;
     j = await call('mfa', { method: 'POST', body: { ticket: j.ticket, code, device: device() } });
   }
+  return { token: j.token, user: j.user };
+}
+
+/** Σύνδεση: όνομα χρήστη/κωδικός της Πύλης (+ 6ψήφιος για τη Διεύθυνση). Επιστρέφει true αν συνδέθηκε. */
+export async function login(S, persist, username, password, askCode) {
+  const r = await portalLogin(username, password, askCode);
+  if (!r) return false;
   const P = portalOf(S);
-  P.token = j.token; P.user = j.user;
+  P.token = r.token; P.user = r.user;
   await sync(S, persist);
   return true;
 }
+
+/* ---------- κρυπτογραφημένη θυρίδα συγχρονισμού (βλ. cloud.js) ----------
+ * Ο server κρατά ανά εκπαιδευτικό ένα κρυπτογραφημένο πακέτο και έναν αριθμό έκδοσης (rev).
+ * Δεν έχει ποτέ το κλειδί· δεν μπορεί να διαβάσει τίποτα. */
+export const vaultGet = token => call('vault', { token });                       // → { rev, data|null, updated_at, device }
+export const vaultPut = (token, base_rev, data) =>                              // → { rev } ή 409 { error:'conflict', rev }
+  call('vault', { method: 'POST', token, body: { base_rev, data, device: device() } });
+export const vaultDelete = token => call('vault_delete', { method: 'POST', token, body: {} });
 
 export async function logout(S, persist) {
   const P = portalOf(S);
@@ -224,7 +239,7 @@ export function settingsCard(S) {
   if (P.token) return `<div class="card" id="portalCard"><h2>Πύλη</h2>
     <p class="small"><span class="okc">✓ Συνδεδεμένη</span> ως <b>${h(P.user?.name || P.user?.username || '')}</b>${P.syncedAt ? ` · τελευταία ενημέρωση ${new Date(P.syncedAt).toLocaleString('el-GR')}` : ''}</p>
     <p class="row"><button id="pSync">Ανανέωση τώρα</button><button class="danger" id="pOut">Αποσύνδεση</button></p>
-    <p class="muted small">Από την Πύλη έρχονται μόνο πρόγραμμα, εφημερίες, ανακοινώσεις και διαγωνίσματα. Στοιχεία μαθητών δεν φεύγουν από τη συσκευή.</p></div>`;
+    <p class="muted small">Από την Πύλη έρχονται πρόγραμμα, εφημερίες, ανακοινώσεις και διαγωνίσματα. Αν είναι ενεργός ο συγχρονισμός συσκευών, τα δεδομένα σας ανεβαίνουν μόνο κρυπτογραφημένα· η Πύλη δεν μπορεί να τα διαβάσει.</p></div>`;
   return `<div class="card" id="portalCard"><h2>Σύνδεση με την Πύλη</h2>
     <p class="small">Με τα στοιχεία που μπαίνετε στην <a href="${PORTAL}" target="_blank" rel="noopener">Πύλη</a>. Η σύνδεση κρατάει 60 ημέρες από την τελευταία χρήση· αν αλλάξετε κωδικό στην Πύλη, ζητείται ξανά.</p>
     <form id="pLogin">

@@ -284,3 +284,4 @@ dialog.pick .list button { text-align: left; }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .reccode { font-size: 1.25rem; font-weight: 700; letter-spacing: .06em; text-align: center; padding: .8rem .5rem; border: 2px dashed var(--warn); border-radius: 10px; word-break: break-all; user-select: all; }
 @media print { .recsheet .reccode { font-size: 18pt; border-color: #000; margin: 1cm 0; } }
+[hidden] { display: none !important; }

@@ -120,7 +120,7 @@ export const store = {
   async create(password, data) {
     await setRaw(crypto.getRandomValues(new Uint8Array(32)));
     await kvSet('pw', await wrapWith(password, RAW));
-    await kvDel('bio'); await kvDel('rec');      // ανήκαν στο παλιό κλειδί
+    await kvDel('bio'); await kvDel('rec'); await kvDel('syncbase');      // ανήκαν στο παλιό κλειδί
     await this.save(data);
   },
 
@@ -180,7 +180,7 @@ export const store = {
   lock() { KEY = null; RAW = null; },
   isOpen() { return !!KEY; },
 
-  async wipe() { KEY = null; RAW = null; for (const k of ['vault', 'pw', 'rec', 'bio']) await kvDel(k); },
+  async wipe() { KEY = null; RAW = null; for (const k of ['vault', 'pw', 'rec', 'bio', 'syncbase']) await kvDel(k); },
 
   /* ---------- Face ID / δακτυλικό (WebAuthn με επέκταση PRF) ----------
    * Το passkey της συσκευής δίνει, μόνο μετά από Face ID/δακτυλικό, 32 «μυστικά» bytes (PRF).
@@ -228,6 +228,51 @@ export const store = {
     return data;
   },
 
+  /* ---------- συγχρονισμός (cloud.js) ----------
+   * Στον server ανεβαίνει ακριβώς ένα «αντίγραφο ασφαλείας» (exportBackup): κρυπτογραφημένο στη συσκευή,
+   * μαζί με τα τυλίγματα κωδικού/ανάκτησης ώστε μια νέα συσκευή να ανοίγει με τον κωδικό. */
+  // ανοίγει αντίγραφο με το κλειδί αυτής της συσκευής· null αν το αντίγραφο έχει άλλο κλειδί
+  async openWithKey(text) {
+    if (!KEY) throw new Error('Η εφαρμογή είναι κλειδωμένη.');
+    const f = JSON.parse(text);
+    try { return await open(KEY, { iv: unb64(f.iv), ct: unb64(f.ct) }); } catch { return null; }
+  },
+  // κρατά τα νεότερα τυλίγματα (π.χ. αλλαγή κωδικού ή νέος κωδικός ανάκτησης στην άλλη συσκευή)
+  async adoptWraps(text) {
+    const f = JSON.parse(text);
+    const U = w => w && { salt: unb64(w.salt), iv: unb64(w.iv), ct: unb64(w.ct), iter: w.iter, at: w.at };
+    let changed = false;
+    for (const k of ['pw', 'rec']) {
+      const remote = U(f[k]), local = await kvGet(k);
+      if (remote && (!local || (remote.at || 0) > (local.at || 0))) { await kvSet(k, remote); changed = true; }
+    }
+    return changed;
+  },
+  // η συσκευή περνά στο κλειδί του αντιγράφου (όταν οι δύο συσκευές είχαν στηθεί χωριστά)
+  async adoptKeyOf(text, secret) {
+    const f = JSON.parse(text);
+    const U = w => w && { salt: unb64(w.salt), iv: unb64(w.iv), ct: unb64(w.ct), iter: w.iter, at: w.at };
+    const r = await rawFrom(secret, { pw: U(f.pw), rec: U(f.rec) });
+    if (!r) throw new Error('Λάθος κωδικός της άλλης συσκευής.');
+    const data = await open(await keyOf(r.raw), { iv: unb64(f.iv), ct: unb64(f.ct) });
+    await setRaw(r.raw);
+    await kvDel('bio'); await kvDel('syncbase');
+    if (f.pw) await kvSet('pw', U(f.pw));
+    if (f.rec) await kvSet('rec', U(f.rec)); else await kvDel('rec');
+    return { data, via: r.via };
+  },
+  // η τελευταία κοινή εκδοχή (βάση για τον τριμερή συνδυασμό), κρυπτογραφημένη
+  async getSyncBase() {
+    const b = await kvGet('syncbase');
+    if (!b || !KEY) return null;
+    try { return { rev: b.rev, data: await open(KEY, b) }; } catch { return null; }
+  },
+  async setSyncBase(rev, data) {
+    const box = await seal(KEY, data);
+    await kvSet('syncbase', { rev, ...box, at: Date.now() });
+  },
+  async clearSyncBase() { await kvDel('syncbase'); },
+
   // Αντίγραφο ασφαλείας: τα δεδομένα με το κλειδί δεδομένων, μαζί με τα «τυλίγματα» κωδικού και ανάκτησης.
   // Ανοίγει με τον κωδικό ή με τον κωδικό ανάκτησης· στη νέα συσκευή ισχύουν οι ίδιοι.
   async exportBackup(data) {
@@ -249,7 +294,7 @@ export const store = {
     if (!r) throw new Error('Λάθος κωδικός για αυτό το αντίγραφο.');
     const data = await open(await keyOf(r.raw), box);
     await setRaw(r.raw);
-    await kvDel('bio');                                         // το βιομετρικό ανήκει στην άλλη συσκευή/κλειδί
+    await kvDel('bio'); await kvDel('syncbase');                // ανήκουν στην άλλη συσκευή/κλειδί
     if (f.v >= 2 && f.pw) await kvSet('pw', U(f.pw)); else await kvSet('pw', await wrapWith(secret, RAW));
     if (f.v >= 2 && f.rec) await kvSet('rec', U(f.rec)); else await kvDel('rec');
     await this.save(data);
