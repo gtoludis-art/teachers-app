@@ -298,3 +298,21 @@ dialog.pick .list button { text-align: left; }
 .cf-prev { white-space: pre-wrap; background: rgba(127,127,127,.1); border-radius: 8px; padding: .5rem .7rem; }
 .primary-sum { cursor: pointer; font-weight: 600; color: var(--accent, #1f5f99); margin: .3rem 0; }
 dialog.card { max-width: 32rem; }
+
+/* εικονικός καφές */
+.cf-cups { display: flex; flex-direction: column; gap: .6rem; }
+.cf-mycup { display: flex; gap: .8rem; align-items: center; }
+.cf-mycup .cup, .cf-who .cup, #cfCupMini .cup { color: var(--text); flex: none; }
+.cup-empty { opacity: .5; }
+.cf-menu { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .3rem; }
+.cf-now { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; border-top: 1px solid rgba(127,127,127,.25); padding-top: .5rem; }
+.cf-who { display: inline-flex; flex-direction: column; align-items: center; max-width: 6rem; text-align: center; }
+.cf-top { justify-content: space-between; align-items: center; }
+.cup rect { transition: y 1.5s ease, height 1.5s ease; }
+@media (prefers-reduced-motion: no-preference) { .cup .steam { animation: steam 2.4s ease-in-out infinite; } }
+@keyframes steam { 0%,100% { transform: translateY(0); opacity: .2 } 50% { transform: translateY(-2px); opacity: .55 } }
+.cf-now > .small:first-child { flex-basis: 100%; }
+.cf-who { min-width: 4.5rem; font-size: .8rem; line-height: 1.2; }
+.cf-menu button { min-height: 36px; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 999px; }
+#cupDone { min-height: 32px; padding: .2rem .7rem; margin-top: .3rem; border: 1px solid var(--line); }
+.cf-mycup > div:last-child { flex: 1; }

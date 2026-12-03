@@ -1,6 +1,6 @@
 // Service worker: κρατά τα αρχεία της εφαρμογής για χρήση χωρίς internet.
 // Δεν αγγίζει ποτέ δεδομένα μαθητών (αυτά είναι στο IndexedDB, κρυπτογραφημένα).
-const VERSION = 'v0.12.0';
+const VERSION = 'v0.13.0';
 const FILES = ['./', 'index.html', 'app.js', 'store.js', 'util.js', 'xls.js', 'merge.html', 'merge.js', 'quiz.js', 'quizui.js', 'leaves.js', 'leavesui.js', 'portal.js', 'cloud.js', 'coffee.js', 'xmas.js', 'data/leaves_catalog.json', 'data/leaves_decisions.json', 'data/emblem.png', 'vendor/qrcode.mjs', 'vendor/jsQR.js', 'vendor/xlsx.full.min.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

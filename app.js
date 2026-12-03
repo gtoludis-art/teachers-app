@@ -4,7 +4,7 @@ import { parseStudentList, parseGradeTemplate, fillGradeTemplate, buildAbsencesX
 import { quizSection, stopCamera } from './quizui.js';
 import { viewLeaves, stopScan } from './leavesui.js';
 import { viewToday, settingsCard, bindSettingsCard, autoSync, connected, portalOf, portalLogin, sync as portalSync, pushRefresh } from './portal.js';
-import { viewCoffee } from './coffee.js';
+import { viewCoffee, cupsStop } from './coffee.js';
 import { initCloud, schedule, syncNow, status as cloudStatus, cloudOn, enable as cloudEnable, disable as cloudDisable, joinOther, fetchRemote, adoptRemote, wrapsChanged, pending as cloudPending } from './cloud.js';
 
 /* ================= δεδομένα ================= */
@@ -266,7 +266,7 @@ function render() {
   $('#lock').onclick = lock;
   $('#cloud').onclick = () => syncNow();
   cloudBadge();
-  $$('.tabs button').forEach(b => b.onclick = () => { UI.view = b.dataset.v; UI.cfTopic = null; UI.back = null; UI.sub = null; UI.testId = null; UI.lessonId = null; render(); });
+  $$('.tabs button').forEach(b => b.onclick = () => { if (UI.view === 'coffee' && b.dataset.v !== 'coffee') cupsStop(); UI.view = b.dataset.v; UI.cfTopic = null; UI.back = null; UI.sub = null; UI.testId = null; UI.lessonId = null; render(); });
   ({ today: () => viewToday({ S, persist, UI, openRoll, goSettings: () => { UI.view = 'settings'; render(); } }), coffee: () => viewCoffee({ S, persist, UI, goSettings: () => { UI.view = 'settings'; render(); } }), roll: viewRoll, tests: viewTests, grades: viewGrades, classes: viewClasses, leaves: () => viewLeaves({ S, persist }), settings: viewSettings })[UI.view]();
 }
 
