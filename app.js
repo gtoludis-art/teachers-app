@@ -69,7 +69,7 @@ function screenSetup() {
         <label>Κωδικός (τουλάχιστον 8 χαρακτήρες) <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
         <p class="muted small">Μπορείτε να βάλετε τον ίδιο κωδικό που έχετε στην Πύλη Εκπαιδευτικών, για να θυμάστε έναν.</p>
         <label>Ξανά ο κωδικός <input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
-        <p class="warn">Αν ξεχάσετε τον κωδικό, τα δεδομένα <b>δεν ανακτώνται</b>. Σημειώστε τον κάπου ασφαλές.</p>
+        <p class="muted small">Στο επόμενο βήμα θα πάρετε έναν <b>κωδικό ανάκτησης</b>, για την περίπτωση που ξεχάσετε τον κωδικό.</p>
         <button class="primary">Δημιουργία</button>
       </form>
       <p class="muted small">Έχετε ήδη αντίγραφο από άλλη συσκευή; <button class="link" id="restore">Επαναφορά από αντίγραφο</button></p>
@@ -83,7 +83,7 @@ function screenSetup() {
     S.settings.school = String(f.get('school')).trim();
     await store.create(String(f.get('p1')), S);
     UI.view = 'classes';
-    render();
+    screenRecovery(await store.recCreate(), true);
   };
   $('#restore').onclick = () => restoreFlow(true);
 }
@@ -98,7 +98,9 @@ async function screenUnlock() {
         <label>Κωδικός <input name="p" type="password" required ${bio ? '' : 'autofocus'} autocomplete="current-password"></label>
         <button class="${bio ? '' : 'primary'}">Άνοιγμα</button>
       </form>
+      <p class="muted small center"><button class="link" id="forgot">Ξέχασα τον κωδικό</button></p>
     </div>`;
+  $('#forgot').onclick = screenForgot;
   if (bio) $('#bio').onclick = async () => {
     try {
       S = migrate(await store.bioUnlock());
@@ -112,6 +114,65 @@ async function screenUnlock() {
       opened();
     } catch (err) { toast(err.message, 'err'); }
   };
+}
+
+// ξεκλείδωμα με τον κωδικό ανάκτησης και ορισμός νέου κωδικού
+async function screenForgot() {
+  const has = await store.recInfo();
+  $('#app').innerHTML = `
+    <div class="card narrow">
+      <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
+      <h2>Ξέχασα τον κωδικό</h2>
+      ${has ? `<form id="f">
+        <label>Κωδικός ανάκτησης <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" class="mono"></label>
+        <label>Νέος κωδικός (τουλάχιστον 8 χαρακτήρες) <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
+        <label>Ξανά ο νέος <input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
+        <button class="primary">Άνοιγμα και νέος κωδικός</button>
+      </form>
+      <p class="muted small">Ο κωδικός ανάκτησης συνεχίζει να ισχύει και μετά.</p>`
+      : `<p>Σε αυτή τη συσκευή <b>δεν έχει δημιουργηθεί κωδικός ανάκτησης</b>. Αν έχετε αντίγραφο ασφαλείας (.tapp), μπορείτε να το επαναφέρετε με τον κωδικό ή τον κωδικό ανάκτησης που είχε όταν φτιάχτηκε· τα δεδομένα αυτής της συσκευής θα αντικατασταθούν.</p>
+      <p><button id="restore">Επαναφορά από αντίγραφο</button></p>`}
+      <p><button class="link" id="back">← Πίσω</button></p>
+    </div>`;
+  $('#back').onclick = () => render();
+  if (!has) { $('#restore').onclick = () => restoreFlow(false); return; }
+  $('#f').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    if (f.get('p1') !== f.get('p2')) return toast('Οι νέοι κωδικοί δεν ταιριάζουν.', 'err');
+    try {
+      S = migrate(await store.recUnlock(String(f.get('code'))));
+      await store.setPassword(String(f.get('p1')));
+      toast('Ο νέος κωδικός ορίστηκε.');
+      opened();
+    } catch (err) { toast(err.message, 'err'); }
+  };
+}
+
+// εμφάνιση νέου κωδικού ανάκτησης: μία φορά, με εκτύπωση/αντιγραφή και υποχρεωτική επιβεβαίωση
+function screenRecovery(code, first) {
+  const who = S?.teacher?.name || '';
+  $('#app').innerHTML = `
+    <div class="card narrow">
+      <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
+      <h2>Κωδικός ανάκτησης</h2>
+      <p>Αν ξεχάσετε τον κωδικό σας, με αυτόν ανοίγετε ξανά τα δεδομένα σας και ορίζετε νέο κωδικό. Ισχύει και για τα αντίγραφα ασφαλείας που θα φτιάξετε από εδώ και πέρα.</p>
+      <p class="reccode mono">${h(code)}</p>
+      <p class="row"><button id="prn">🖨 Εκτύπωση</button><button id="cp">Αντιγραφή</button></p>
+      <p class="warn">Φυλάξτε τον <b>εκτός κινητού</b> (τυπωμένο, σε χαρτί). Δεν θα ξαναεμφανιστεί και κανείς δεν μπορεί να τον ανακτήσει για εσάς — ούτε ο διαχειριστής.${first ? '' : ' Ο προηγούμενος κωδικός ανάκτησης δεν ισχύει πια.'}</p>
+      <label class="inline"><input type="checkbox" id="ok"> Τον έγραψα ή τον τύπωσα και τον φύλαξα</label>
+      <p><button class="primary" id="go" disabled>Συνέχεια</button></p>
+    </div>
+    <div id="print" aria-hidden="true"></div>`;
+  $('#prn').onclick = () => {
+    $('#print').innerHTML = `<div class="sheet recsheet"><h1>Πύλη Εκπαιδευτικών — Κωδικός ανάκτησης</h1>
+      <p>${h(who)}${who ? ' · ' : ''}${fmtDate(today())}</p><p class="reccode mono">${h(code)}</p>
+      <p>Με αυτόν τον κωδικό ανοίγετε τα δεδομένα σας στην εφαρμογή αν ξεχάσετε τον κωδικό σας («Ξέχασα τον κωδικό»). Φυλάξτε το χαρτί σε ασφαλές μέρος και μην το δείχνετε.</p></div>`;
+    window.print();
+  };
+  $('#cp').onclick = async () => { try { await navigator.clipboard.writeText(code); toast('Αντιγράφηκε. Επικολλήστε τον κάπου ασφαλές.'); } catch { toast('Δεν έγινε αντιγραφή· γράψτε τον με το χέρι.', 'warn'); } };
+  $('#ok').onchange = e => { $('#go').disabled = !e.target.checked; };
+  $('#go').onclick = () => { if (first) render(); else { UI.view = 'settings'; render(); } };
 }
 
 /* ================= σκελετός ================= */
@@ -137,6 +198,7 @@ function lock() { store.lock(); S = null; render(); }
 
 // μετά το ξεκλείδωμα: αρχική οθόνη και σιωπηλή ενημέρωση από την Πύλη
 function opened() {
+  store.recInfo().then(r => { if (!r && store.isOpen()) toast('Δεν έχετε κωδικό ανάκτησης — δημιουργήστε τον στις Ρυθμίσεις.', 'warn'); });
   UI.view = connected(S) || S.portal?.data ? 'today' : S.courses.length ? 'roll' : 'classes';
   render();
   autoSync(S, persist).then(ch => { if (ch && UI.view === 'today' && store.isOpen()) render(); });
@@ -630,8 +692,12 @@ function viewSettings() {
       <div id="bioBox" class="small muted">…</div>
     </div>
     <div class="card">
+      <h2>Κωδικός ανάκτησης</h2>
+      <div id="recBox" class="small">…</div>
+    </div>
+    <div class="card">
       <h2>Αλλαγή κωδικού</h2>
-      <p class="muted small">Π.χ. αν αλλάξατε κωδικό στην Πύλη και θέλετε να είναι ίδιος. Τα παλιά αντίγραφα ασφαλείας ανοίγουν με τον κωδικό που είχαν όταν φτιάχτηκαν.</p>
+      <p class="muted small">Π.χ. αν αλλάξατε κωδικό στην Πύλη και θέλετε να είναι ίδιος. Ο κωδικός ανάκτησης και το Face ID/δακτυλικό συνεχίζουν να ισχύουν. Τα παλιά αντίγραφα ασφαλείας ανοίγουν με τον κωδικό που είχαν όταν φτιάχτηκαν.</p>
       <form id="pw">
         <label>Τρέχων κωδικός <input name="old" type="password" required autocomplete="current-password"></label>
         <label>Νέος κωδικός (τουλάχιστον 8 χαρακτήρες) <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
@@ -684,11 +750,24 @@ function viewSettings() {
       };
     }
   })();
+  (async () => {
+    const box = $('#recBox'); if (!box) return;
+    const r = await store.recInfo();
+    box.innerHTML = r
+      ? `<p><span class="okc">✓ Υπάρχει</span> (δημιουργήθηκε ${fmtDate(new Date(r.at).toISOString().slice(0, 10))}). Αν τον χάσατε ή φοβάστε ότι τον είδε κάποιος, φτιάξτε νέο· ο παλιός θα πάψει να ισχύει.</p>
+        <button id="recNew">Νέος κωδικός ανάκτησης</button>`
+      : `<p class="warn">Δεν έχετε κωδικό ανάκτησης. Αν ξεχάσετε τον κωδικό σας, τα δεδομένα <b>χάνονται</b>.</p>
+        <button class="primary" id="recNew">Δημιουργία κωδικού ανάκτησης</button>`;
+    $('#recNew').onclick = async () => {
+      if (r && !confirm('Ο τωρινός κωδικός ανάκτησης θα πάψει να ισχύει (και στα επόμενα αντίγραφα). Συνέχεια;')) return;
+      try { screenRecovery(await store.recCreate(), false); } catch (err) { toast(err.message, 'err'); }
+    };
+  })();
   $('#pw').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
     if (f.get('p1') !== f.get('p2')) return toast('Οι νέοι κωδικοί δεν ταιριάζουν.', 'err');
-    try { const hadBio = await store.bioEnrolled(); await store.changePassword(String(f.get('old')), String(f.get('p1')), S); e.target.reset(); toast('Ο κωδικός άλλαξε.' + (hadBio ? ' Ενεργοποιήστε ξανά το Face ID/δακτυλικό.' : '')); render(); }
+    try { await store.changePassword(String(f.get('old')), String(f.get('p1'))); e.target.reset(); toast('Ο κωδικός άλλαξε.'); render(); }
     catch (err) { toast(err.message, 'err'); }
   };
   $('#ax').onsubmit = e => {
@@ -716,13 +795,24 @@ function viewSettings() {
 
 async function restoreFlow(fromSetup) {
   const file = await pickFile('.tapp,application/json'); if (!file) return;
-  const pw = prompt('Κωδικός του αντιγράφου:'); if (!pw) return;
+  if (!fromSetup && !confirm('Τα δεδομένα αυτής της συσκευής θα αντικατασταθούν από το αντίγραφο. Συνέχεια;')) return;
+  const pw = prompt('Κωδικός του αντιγράφου (ή ο κωδικός ανάκτησης):'); if (!pw) return;
   try {
-    const data = migrate(await store.readBackup(await file.text(), pw));
-    if (!fromSetup && !confirm('Να αντικατασταθούν τα δεδομένα αυτής της συσκευής;')) return;
-    S = data;
-    await store.create(pw, S);   // ο κωδικός της συσκευής γίνεται ίδιος με του αντιγράφου
-    toast('Η επαναφορά ολοκληρώθηκε.'); render();
+    // ο κωδικός και ο κωδικός ανάκτησης της συσκευής γίνονται ίδιοι με του αντιγράφου
+    const r = await store.restoreBackup(await file.text(), pw);
+    S = migrate(r.data);
+    if (r.via === 'rec') {
+      let p1;
+      while (true) {
+        p1 = prompt('Ανοίξατε με τον κωδικό ανάκτησης. Ορίστε νέο κωδικό (τουλάχιστον 8 χαρακτήρες):');
+        if (p1 && p1.length >= 8 && prompt('Ξανά ο νέος κωδικός:') === p1) break;
+        toast('Ο κωδικός πρέπει να έχει 8+ χαρακτήρες και να ταιριάζει.', 'warn');
+      }
+      await store.setPassword(p1);
+    }
+    toast('Η επαναφορά ολοκληρώθηκε.');
+    if (!(await store.recInfo())) return screenRecovery(await store.recCreate(), true);   // παλιό αντίγραφο χωρίς κωδικό ανάκτησης
+    render();
   } catch (err) { toast(err.message, 'err'); }
 }
 

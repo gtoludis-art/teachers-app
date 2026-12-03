@@ -280,3 +280,7 @@ dialog.pick .list button { text-align: left; }
 .wx-hrs small { font-size: .72rem; color: var(--muted); }
 .wx-hrs b { font-size: .9rem; }
 .tiny { font-size: .7rem; margin: .5rem 0 0; }
+/* κωδικός ανάκτησης */
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.reccode { font-size: 1.25rem; font-weight: 700; letter-spacing: .06em; text-align: center; padding: .8rem .5rem; border: 2px dashed var(--warn); border-radius: 10px; word-break: break-all; user-select: all; }
+@media print { .recsheet .reccode { font-size: 18pt; border-color: #000; margin: 1cm 0; } }
