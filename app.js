@@ -2,6 +2,7 @@ import { store } from './store.js';
 import { $, $$, h, uid, upper, fullName, byName, today, fmtDate, dayName, periodOf, PERIODS, inWords, avg, fmt1, toast, download, pickFile } from './util.js';
 import { parseStudentList, parseGradeTemplate, fillGradeTemplate, buildAbsencesXls } from './xls.js';
 import { quizSection, stopCamera } from './quizui.js';
+import { viewLeaves, stopScan } from './leavesui.js';
 
 /* ================= δεδομένα ================= */
 const EMPTY = () => ({
@@ -25,6 +26,7 @@ function migrate(d) {
   d.settings = { school: '', endA: '01-20', ...(d.settings || {}) };
   for (const k of ['sections', 'students', 'courses', 'lessons', 'tests']) d[k] ||= [];
   d.grades ||= {};
+  d.leave ||= { profile: {}, requests: [], decisions: [], decSettings: {} };
   return d;
 }
 const persist = () => store.save(S);
@@ -113,10 +115,10 @@ async function screenUnlock() {
 }
 
 /* ================= σκελετός ================= */
-const TABS = { roll: 'Απουσίες', tests: 'Διαγωνίσματα', grades: 'Βαθμοί', classes: 'Τμήματα & μαθήματα', settings: 'Ρυθμίσεις' };
+const TABS = { roll: 'Απουσίες', tests: 'Διαγωνίσματα', grades: 'Βαθμοί', classes: 'Τμήματα & μαθήματα', leaves: 'Άδειες', settings: 'Ρυθμίσεις' };
 
 function render() {
-  stopCamera();
+  stopCamera(); stopScan();
   if (!store.isOpen() || !S) return store.exists().then(x => x ? screenUnlock() : screenSetup());
   $('#app').innerHTML = `
     <header class="top">
@@ -128,7 +130,7 @@ function render() {
     <div id="print" aria-hidden="true"></div>`;
   $('#lock').onclick = lock;
   $$('.tabs button').forEach(b => b.onclick = () => { UI.view = b.dataset.v; UI.sub = null; UI.testId = null; UI.lessonId = null; render(); });
-  ({ roll: viewRoll, tests: viewTests, grades: viewGrades, classes: viewClasses, settings: viewSettings })[UI.view]();
+  ({ roll: viewRoll, tests: viewTests, grades: viewGrades, classes: viewClasses, leaves: () => viewLeaves({ S, persist }), settings: viewSettings })[UI.view]();
 }
 
 function lock() { store.lock(); S = null; render(); }
@@ -595,6 +597,7 @@ function viewSettings() {
         <label>Ονοματεπώνυμο εκπαιδευτικού <input name="name" value="${h(S.teacher.name)}" required></label>
         <label>Σχολείο <input name="school" value="${h(S.settings.school)}"></label>
         <label>Τέλος Α΄ τετραμήνου (ημέρα/μήνας) <input name="endA" value="${dd}/${mm}" pattern="\\d{1,2}/\\d{1,2}" placeholder="20/1"></label>
+        <label class="inline"><input type="checkbox" name="director" ${S.settings.director ? 'checked' : ''}> Λειτουργία Διεύθυνσης (έκδοση αποφάσεων αδειών)</label>
         <button class="primary">Αποθήκευση</button>
       </form>
     </div>
@@ -644,6 +647,7 @@ function viewSettings() {
     S.teacher.name = String(f.get('name')).trim();
     S.settings.school = String(f.get('school')).trim();
     S.settings.endA = `${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    S.settings.director = f.get('director') === 'on';
     await persist(); toast('Αποθηκεύτηκε.'); render();
   };
   (async () => {

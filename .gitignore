@@ -3,6 +3,5 @@
 *.xls
 *.xlsx
 *.csv
-data/
 .DS_Store
 Thumbs.db

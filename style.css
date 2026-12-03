@@ -168,3 +168,84 @@ h1.brand small { font-size: .85rem; margin-top: .2rem; }
 @media (max-width: 420px) { .top .who { display: none; } .top .brand + button, .top button#lock { margin-left: auto; } }
 button.wide { width: 100%; }
 .center { text-align: center; }
+
+/* ---- άδειες ---- */
+.seg.wrap { flex-wrap: wrap; margin: 0 0 1rem; border-radius: 12px; }
+textarea { min-height: 3rem; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .8rem; margin: 0 0 .8rem; }
+table.kv { border-collapse: collapse; margin: .2rem 0 1rem; font-size: .9rem; width: 100%; }
+table.kv th { text-align: left; vertical-align: top; color: var(--muted); font-weight: 600; padding: .3rem .8rem .3rem 0; width: 8.5rem; }
+table.kv td { padding: .3rem 0; }
+.calc { padding: .6rem .8rem; border-radius: 8px; font-size: .92rem; }
+.calc.ok { background: #e6f4ea; color: #14532d; } .calc.warn { background: #fff3d6; color: #7a4a00; } .calc.err { background: #fde8e7; color: #7f1d1d; }
+.tiles { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+.tile { border: 1px solid var(--line); border-radius: 10px; padding: .4rem .8rem; display: flex; flex-direction: column; min-width: 7rem; }
+.tile b { font-size: 1.4rem; } .tile span { font-size: .8rem; color: var(--muted); }
+.nowrap { white-space: nowrap; }
+.n6 { width: 7rem !important; display: inline-block !important; }
+
+/* εκτύπωση αίτησης άδειας (ίδια διάταξη με την Πύλη) */
+@page lv { size: A4; margin: 1.6cm 1.8cm 1.5cm 2cm; }
+@page dc { size: A4; margin: 2.2cm 2.4cm 2.2cm 2.8cm; }
+@media print {
+  #print.lvprint, #print.decprint { -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #111; }
+  .lvpage { page: lv; font: 11pt/1.4 Aptos, Calibri, "Segoe UI", Arial, sans-serif; min-height: calc(29.7cm - 3.1cm); display: flex; flex-direction: column; }
+  .lvpage .hw { font-family: "Segoe Print", "Comic Sans MS", "Playpen Sans", cursive; color: #1b2f6b; }
+  .lvpage .top { display: flex; justify-content: space-between; align-items: flex-start; font-size: 9.5pt; color: #444; }
+  .lvpage .proto { border: 1px solid #888; padding: 6px 10px; min-width: 6.2cm; }
+  .lvpage .proto div { display: flex; gap: 6px; margin: 3px 0; }
+  .lvpage .proto div i { flex: 1; border-bottom: 1px dotted #888; }
+  .lvpage .title { text-align: center; margin: 1.1cm 0 .15cm; font-size: 20pt; font-weight: 700; letter-spacing: 6px; }
+  .lvpage .sub { text-align: center; color: #444; margin: 0 0 .9cm; }
+  .lvpage .cols { display: grid; grid-template-columns: 7.6cm 1fr; column-gap: 1cm; flex: 1; }
+  .lvpage h2 { font-size: 8.5pt; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: #555; margin: 0 0 .25cm; padding-bottom: 3px; border-bottom: 1.5px solid #222; }
+  .lvpage .fld { margin: 0 0 .28cm; }
+  .lvpage .fld label { display: block; font-size: 8pt; color: #666; margin: 0; }
+  .lvpage .fld .hw, .lvpage .fld .blank { display: block; font-size: 12pt; line-height: 1.35; min-height: 1.35em; border-bottom: 1px dotted #999; padding: 0 2px 1px; }
+  .lvpage .ticks span { display: inline-block; margin-right: .5cm; font-size: 11pt; }
+  .lvpage .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .4cm; }
+  .lvpage .to { margin: 0 0 .6cm; }
+  .lvpage .to b { display: block; font-size: 8.5pt; letter-spacing: 1.2px; color: #555; }
+  .lvpage .to span { font-size: 12.5pt; }
+  .lvpage .to .opt { display: block; font-size: 11.5pt; margin: 3px 0; }
+  .lvpage .to .opt i, .lvpage .att li i, .lvpage .dl { display: inline-block; width: 9.2cm; max-width: 80%; border-bottom: 1px dotted #888; vertical-align: bottom; height: 1.1em; }
+  .lvpage .dl { width: 3.2cm; }
+  .lvpage .subject { margin: 0 0 .5cm; font-size: 11.5pt; }
+  .lvpage .lines { font-size: 13pt; line-height: 1.05cm; margin: 0; background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(1.05cm - 1px), #b9c3d6 calc(1.05cm - 1px), #b9c3d6 1.05cm); min-height: calc(1.05cm * 6); padding-top: 1px; }
+  .lvpage .lines.empty { min-height: calc(1.05cm * 8); }
+  .lvpage .sig { margin-top: .9cm; margin-left: auto; width: 6.4cm; text-align: center; }
+  .lvpage .sig .date { margin-bottom: .5cm; }
+  .lvpage .sig .who { font-weight: 600; }
+  .lvpage .sig .line { height: 1.5cm; border-bottom: 1px solid #333; }
+  .lvpage .sig .n { font-size: 12.5pt; margin-top: 3px; display: block; min-height: 1.35em; }
+  .lvpage .bottom { display: grid; grid-template-columns: 1fr 6.4cm; gap: .8cm; margin-top: .9cm; font-size: 10pt; }
+  .lvpage .att ul { list-style: none; margin: 0; padding: 0; }
+  .lvpage .att li { padding-left: 1.3em; text-indent: -1.3em; margin: 2px 0; }
+  .lvpage .att li::before { content: "☐ "; }
+  .lvpage .office { border: 1px solid #888; padding: 8px 10px; align-self: start; }
+  .lvpage .office b { display: block; font-size: 8.5pt; letter-spacing: 1px; color: #555; margin-bottom: 4px; }
+  .lvpage .office div { margin: 4px 0; }
+  .lvpage .qr { display: flex; align-items: center; gap: .3cm; margin-top: .4cm; }
+  .lvpage .qr svg { width: 2.6cm; height: 2.6cm; }
+  .lvpage .qr small { font-size: 7.5pt; color: #555; max-width: 4cm; }
+
+  .decpage { page: dc; font: 12pt/1.4 Calibri, Carlito, "Segoe UI", Arial, sans-serif; color: #000; }
+  .decpage .top { display: grid; grid-template-columns: 1.25fr 1fr; gap: 10px; }
+  .decpage .hdr { text-align: center; font-size: 11pt; line-height: 1.25; }
+  .decpage .hdr img { width: 46px; height: 46px; display: block; margin: 0 auto 4px; }
+  .decpage .meta { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-content: start; margin-top: 60px; font-size: 11pt; }
+  .decpage .meta b, .decpage .addr b { font-weight: 400; text-align: right; }
+  .decpage .addr { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; font-size: 11pt; margin-top: 14px; }
+  .decpage .apof { text-align: center; font-weight: 700; font-size: 13pt; text-decoration: underline; letter-spacing: 2px; margin: 22px 0 0; }
+  .decpage .subject { text-align: center; font-weight: 700; margin: 16px 40px 10px; }
+  .decpage .lbl { font-weight: 700; margin: 0 0 6px; }
+  .decpage ol { margin: 0; padding-left: 1.6em; text-align: justify; line-height: 1.5; }
+  .decpage .apofas { text-align: center; font-weight: 700; letter-spacing: 3px; margin: 18px 0 8px; }
+  .decpage .body { text-align: justify; text-indent: 1.2em; line-height: 1.6; margin: 0; }
+  .decpage .sig { margin: 26px 0 0 55%; text-align: center; }
+  .decpage .sig .n { margin-top: 3.4em; }
+  .decpage .foot { font-weight: 700; margin-top: 22px; line-height: 1.5; }
+  .decpage .cc { margin-top: 18px; font-size: 10pt; font-weight: 700; }
+  .decpage .cc u { display: block; margin-bottom: 2px; }
+  .decpage .cc ol { padding-left: 2.6em; text-align: left; line-height: 1.35; }
+}
