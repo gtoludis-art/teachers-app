@@ -3,6 +3,7 @@ import { $, $$, h, uid, upper, fullName, byName, today, fmtDate, dayName, period
 import { parseStudentList, parseGradeTemplate, fillGradeTemplate, buildAbsencesXls } from './xls.js';
 import { quizSection, stopCamera } from './quizui.js';
 import { viewLeaves, stopScan } from './leavesui.js';
+import { viewToday, settingsCard, bindSettingsCard, autoSync, connected } from './portal.js';
 
 /* ================= δεδομένα ================= */
 const EMPTY = () => ({
@@ -27,6 +28,7 @@ function migrate(d) {
   for (const k of ['sections', 'students', 'courses', 'lessons', 'tests']) d[k] ||= [];
   d.grades ||= {};
   d.leave ||= { profile: {}, requests: [], decisions: [], decSettings: {} };
+  d.portal ||= { token: '', user: null, data: null, syncedAt: '', map: {} };
   return d;
 }
 const persist = () => store.save(S);
@@ -100,22 +102,20 @@ async function screenUnlock() {
   if (bio) $('#bio').onclick = async () => {
     try {
       S = migrate(await store.bioUnlock());
-      if (!S.courses.length) UI.view = 'classes';
-      render();
+      opened();
     } catch (err) { toast(err.message, 'err'); }
   };
   $('#f').onsubmit = async e => {
     e.preventDefault();
     try {
       S = migrate(await store.unlock(String(new FormData(e.target).get('p'))));
-      if (!S.courses.length) UI.view = 'classes';
-      render();
+      opened();
     } catch (err) { toast(err.message, 'err'); }
   };
 }
 
 /* ================= σκελετός ================= */
-const TABS = { roll: 'Απουσίες', tests: 'Διαγωνίσματα', grades: 'Βαθμοί', classes: 'Τμήματα & μαθήματα', leaves: 'Άδειες', settings: 'Ρυθμίσεις' };
+const TABS = { today: 'Σήμερα', roll: 'Απουσίες', tests: 'Διαγωνίσματα', grades: 'Βαθμοί', classes: 'Τμήματα & μαθήματα', leaves: 'Άδειες', settings: 'Ρυθμίσεις' };
 
 function render() {
   stopCamera(); stopScan();
@@ -129,11 +129,24 @@ function render() {
     <main id="main"></main>
     <div id="print" aria-hidden="true"></div>`;
   $('#lock').onclick = lock;
-  $$('.tabs button').forEach(b => b.onclick = () => { UI.view = b.dataset.v; UI.sub = null; UI.testId = null; UI.lessonId = null; render(); });
-  ({ roll: viewRoll, tests: viewTests, grades: viewGrades, classes: viewClasses, leaves: () => viewLeaves({ S, persist }), settings: viewSettings })[UI.view]();
+  $$('.tabs button').forEach(b => b.onclick = () => { UI.view = b.dataset.v; UI.back = null; UI.sub = null; UI.testId = null; UI.lessonId = null; render(); });
+  ({ today: () => viewToday({ S, persist, UI, openRoll, goSettings: () => { UI.view = 'settings'; render(); } }), roll: viewRoll, tests: viewTests, grades: viewGrades, classes: viewClasses, leaves: () => viewLeaves({ S, persist }), settings: viewSettings })[UI.view]();
 }
 
 function lock() { store.lock(); S = null; render(); }
+
+// μετά το ξεκλείδωμα: αρχική οθόνη και σιωπηλή ενημέρωση από την Πύλη
+function opened() {
+  UI.view = connected(S) || S.portal?.data ? 'today' : S.courses.length ? 'roll' : 'classes';
+  render();
+  autoSync(S, persist).then(ch => { if (ch && UI.view === 'today' && store.isOpen()) render(); });
+}
+// από το «Σήμερα»: απουσίες της συγκεκριμένης ώρας
+function openRoll(courseId, date, hour) {
+  const ex = S.lessons.find(l => l.courseId === courseId && l.date === date && String(l.hour) === String(hour));
+  Object.assign(UI, { view: 'roll', courseId, lessonId: ex?.id || null, rollDate: date, rollHour: String(hour), back: 'today', tmpSecs: null, tmpAbs: null, tmpRem: null });
+  render(); window.scrollTo(0, 0);
+}
 
 // επιλογή μαθήματος (κοινή για απουσίες/διαγωνίσματα/βαθμούς)
 function coursePicker() {
@@ -165,7 +178,7 @@ function viewRoll() {
   const removed = new Set(edit?.removed || UI.tmpRem || []);   // ωριαία απομάκρυνση (μετρά και ως απουσία)
   const recent = S.lessons.filter(l => l.courseId === c.id).sort((a, b) => (b.date + b.hour).localeCompare(a.date + a.hour));
 
-  $('#main').innerHTML = `${pick}
+  $('#main').innerHTML = `${UI.back ? '<p><button class="link" id="rBack">← Σήμερα</button></p>' : ''}${pick}
     <div class="card">
       <h2>${edit ? 'Διόρθωση ώρας' : 'Νέα ώρα'}</h2>
       <div class="row">
@@ -192,6 +205,7 @@ function viewRoll() {
     </div>
     ${attendanceCard(c)}`;
   bindCoursePicker();
+  if ($('#rBack')) $('#rBack').onclick = () => { UI.view = UI.back; UI.back = null; UI.lessonId = null; render(); };
   const count = () => { $('#rCount').textContent = `Απόντες: ${$$('.st.abs').length} / ${$$('.st').length}`; };
   count();
   $$('.st').forEach(b => b.onclick = () => {
@@ -222,11 +236,12 @@ function viewRoll() {
     if (edit) Object.assign(edit, { date: d, hour: hr ? Number(hr) : null, absent: abs, removed: rem, secs });
     else S.lessons.push({ id: uid(), courseId: c.id, date: d, hour: hr ? Number(hr) : null, absent: abs, removed: rem, secs });
     UI.lessonId = null; UI.rollHour = hr ? String(Math.min(7, Number(hr) + 1)) : ''; UI.rollDate = d; UI.tmpSecs = null; UI.tmpAbs = null; UI.tmpRem = null;
+    if (UI.back) { UI.view = UI.back; UI.back = null; }
     await persist(); toast(`Αποθηκεύτηκε · απόντες: ${abs.length}`); render();
   };
   $$('[data-edit]').forEach(b => b.onclick = () => { UI.lessonId = b.dataset.edit; render(); window.scrollTo(0, 0); });
   if (edit) {
-    $('#rCancel').onclick = () => { UI.lessonId = null; render(); };
+    $('#rCancel').onclick = () => { UI.lessonId = null; if (UI.back) { UI.view = UI.back; UI.back = null; } render(); };
     $('#rDel').onclick = async () => {
       if (!confirm('Διαγραφή αυτής της ώρας;')) return;
       S.lessons = S.lessons.filter(l => l.id !== edit.id); UI.lessonId = null; await persist(); render();
@@ -590,7 +605,7 @@ function loadDemo() {
 /* ================= Ρυθμίσεις ================= */
 function viewSettings() {
   const [mm, dd] = S.settings.endA.split('-');
-  $('#main').innerHTML = `
+  $('#main').innerHTML = `${settingsCard(S)}
     <div class="card">
       <h2>Στοιχεία</h2>
       <form id="st">
@@ -639,6 +654,7 @@ function viewSettings() {
       <p class="small">Τμήματα: ${S.sections.length} · Μαθητές: ${S.students.length} · Μαθήματα: ${S.courses.length} · Ώρες: ${S.lessons.length} · Διαγωνίσματα: ${S.tests.length}</p>
       <p><button class="danger" id="wipe">Διαγραφή όλων των δεδομένων από τη συσκευή</button></p>
     </div>`;
+  bindSettingsCard(S, persist, toToday => { if (toToday) UI.view = 'today'; render(); });
   $('#st').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
