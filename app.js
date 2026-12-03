@@ -3,7 +3,7 @@ import { $, $$, h, uid, upper, fullName, byName, today, fmtDate, dayName, period
 import { parseStudentList, parseGradeTemplate, fillGradeTemplate, buildAbsencesXls } from './xls.js';
 import { quizSection, stopCamera } from './quizui.js';
 import { viewLeaves, stopScan } from './leavesui.js';
-import { viewToday, settingsCard, bindSettingsCard, autoSync, connected, portalOf, portalLogin } from './portal.js';
+import { viewToday, settingsCard, bindSettingsCard, autoSync, connected, portalOf, portalLogin, sync as portalSync, pushRefresh } from './portal.js';
 import { initCloud, schedule, syncNow, status as cloudStatus, cloudOn, enable as cloudEnable, disable as cloudDisable, joinOther, fetchRemote, adoptRemote, wrapsChanged, pending as cloudPending } from './cloud.js';
 
 /* ================= δεδομένα ================= */
@@ -303,8 +303,17 @@ function opened() {
   store.recInfo().then(r => { if (!r && store.isOpen()) toast('Δεν έχετε κωδικό ανάκτησης — δημιουργήστε τον στις Ρυθμίσεις.', 'warn'); });
   UI.view = connected(S) || S.portal?.data ? 'today' : S.courses.length ? 'roll' : 'classes';
   render();
-  autoSync(S, persist).then(ch => { if (ch && UI.view === 'today' && store.isOpen()) render(); });
+  const fromPush = location.hash === '#refresh';   // άνοιγμα από ειδοποίηση: φέρε αμέσως τα νέα στοιχεία
+  if (fromPush) history.replaceState(null, '', location.pathname + location.search);
+  (fromPush && connected(S) ? portalSync(S, persist).then(() => true).catch(() => false) : autoSync(S, persist))
+    .then(ch => { if (ch && UI.view === 'today' && store.isOpen()) render(); });
+  pushRefresh(S);
 }
+// ειδοποίηση πατήθηκε ενώ η εφαρμογή ήταν ανοιχτή
+navigator.serviceWorker?.addEventListener('message', ev => {
+  if (ev.data !== 'pyli-refresh' || !store.isOpen() || !S || !connected(S)) return;
+  portalSync(S, persist).then(() => { UI.view = 'today'; render(); }).catch(() => {});
+});
 // από το «Σήμερα»: απουσίες της συγκεκριμένης ώρας
 function openRoll(courseId, date, hour) {
   const ex = S.lessons.find(l => l.courseId === courseId && l.date === date && String(l.hour) === String(hour));

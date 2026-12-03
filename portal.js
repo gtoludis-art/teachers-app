@@ -65,10 +65,58 @@ export async function answerChange(S, persist, askId, yes) {
   await sync(S, persist);
   return r.message || '';
 }
+/* ---------- ειδοποιήσεις push ---------- */
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const u8 = b64 => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4)); return Uint8Array.from(s, c => c.charCodeAt(0)); };
+async function swReg() { return 'serviceWorker' in navigator ? navigator.serviceWorker.getRegistration() : null; }
+
+/** Κατάσταση: unsupported | ios-install | denied | off | on */
+export async function pushState() {
+  if (isIOS() && !standalone()) return 'ios-install';
+  if (!('PushManager' in window) || !('Notification' in window) || !(await swReg())) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const sub = await (await swReg()).pushManager.getSubscription();
+  return sub && Notification.permission === 'granted' ? 'on' : 'off';
+}
+async function subscribe(token, force) {
+  const reg = await swReg();
+  const { key } = await call('push_key', { token });
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && force) { await sub.unsubscribe(); sub = null; }
+  if (!sub) {
+    try { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key) }); }
+    catch (e) { if (force) throw e; return subscribe(token, true); }   // π.χ. παλιά συνδρομή με άλλο κλειδί
+  }
+  await call('push_sub', { method: 'POST', token, body: { ...sub.toJSON(), device: device() } });
+}
+export async function pushEnable(S) {
+  const P = portalOf(S);
+  if (!P.token) throw new Error('Συνδεθείτε πρώτα με την Πύλη.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Δεν δόθηκε άδεια για ειδοποιήσεις. Μπορείτε να την αλλάξετε από τις ρυθμίσεις του browser.');
+  await subscribe(P.token, false);
+}
+export async function pushDisable(S) {
+  const sub = await (await swReg())?.pushManager.getSubscription();
+  if (!sub) return;
+  const P = portalOf(S);
+  if (P.token) { try { await call('push_unsub', { method: 'POST', token: P.token, body: { endpoint: sub.endpoint } }); } catch { /* εκτός σύνδεσης */ } }
+  await sub.unsubscribe();
+}
+export async function pushTest(S) { return (await call('push_test', { method: 'POST', token: portalOf(S).token, body: {} })).sent; }
+/** Στο άνοιγμα: ξαναστέλνει σιωπηλά τη συνδρομή (οι browsers την αλλάζουν κάπου κάπου) */
+export async function pushRefresh(S) {
+  const P = portalOf(S);
+  if (!P.token || !navigator.onLine || (await pushState()) !== 'on') return;
+  try { await subscribe(P.token, false); } catch { /* θα ξαναδοκιμάσει */ }
+}
+
 export const vaultDelete = token => call('vault_delete', { method: 'POST', token, body: {} });
 
 export async function logout(S, persist) {
   const P = portalOf(S);
+  if (P.token) { try { await pushDisable(S); } catch { /* χωρίς σύνδεση */ } }
   if (P.token) { try { await call('logout', { method: 'POST', body: {}, token: P.token }); } catch { /* ήδη άκυρο ή εκτός σύνδεσης */ } }
   S.portal = { token: '', user: null, data: null, syncedAt: '', map: P.map || {} };
   await persist();
@@ -263,6 +311,7 @@ export function settingsCard(S) {
   if (P.token) return `<div class="card" id="portalCard"><h2>Πύλη</h2>
     <p class="small"><span class="okc">✓ Συνδεδεμένη</span> ως <b>${h(P.user?.name || P.user?.username || '')}</b>${P.syncedAt ? ` · τελευταία ενημέρωση ${new Date(P.syncedAt).toLocaleString('el-GR')}` : ''}</p>
     <p class="row"><button id="pSync">Ανανέωση τώρα</button><button class="danger" id="pOut">Αποσύνδεση</button></p>
+    <h3>Ειδοποιήσεις</h3><div id="pushBox" class="small">…</div>
     <p class="muted small">Από την Πύλη έρχονται πρόγραμμα, εφημερίες, ανακοινώσεις και διαγωνίσματα. Αν είναι ενεργός ο συγχρονισμός συσκευών, τα δεδομένα σας ανεβαίνουν μόνο κρυπτογραφημένα· η Πύλη δεν μπορεί να τα διαβάσει.</p></div>`;
   return `<div class="card" id="portalCard"><h2>Σύνδεση με την Πύλη</h2>
     <p class="small">Με τα στοιχεία που μπαίνετε στην <a href="${PORTAL}" target="_blank" rel="noopener">Πύλη</a>. Η σύνδεση κρατάει 60 ημέρες από την τελευταία χρήση· αν αλλάξετε κωδικό στην Πύλη, ζητείται ξανά.</p>
@@ -284,8 +333,29 @@ export function bindSettingsCard(S, persist, rerender) {
       if (ok) { toast('Συνδέθηκε με την Πύλη.'); rerender(true); } else { btn.disabled = false; btn.textContent = 'Σύνδεση'; }
     } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = 'Σύνδεση'; }
   };
+  if ($('#pushBox')) fillPush(S);
   if ($('#pSync')) $('#pSync').onclick = async () => { try { await sync(S, persist); toast('Ενημερώθηκε.'); rerender(); } catch (e) { toast(e.message, 'err'); rerender(); } };
   if ($('#pOut')) $('#pOut').onclick = async () => { if (!confirm('Αποσύνδεση της εφαρμογής από την Πύλη;')) return; await logout(S, persist); toast('Αποσυνδέθηκε.'); rerender(); };
+}
+
+async function fillPush(S) {
+  const box = $('#pushBox'); if (!box) return;
+  const st = await pushState();
+  const msg = {
+    'ios-install': 'Στο iPhone οι ειδοποιήσεις λειτουργούν μόνο αν η εφαρμογή είναι στην οθόνη Αφετηρίας: στο Safari πατήστε <b>Κοινοποίηση → «Προσθήκη στην οθόνη Αφετηρίας»</b> και ανοίξτε την από το εικονίδιο (χρειάζεται iOS 16.4 ή νεότερο).',
+    unsupported: 'Αυτός ο browser δεν υποστηρίζει ειδοποιήσεις.',
+    denied: 'Οι ειδοποιήσεις έχουν αποκλειστεί για την εφαρμογή. Ενεργοποιήστε τις από τις ρυθμίσεις του browser ή του κινητού και ξαναδοκιμάστε.',
+  }[st];
+  if (msg) { box.innerHTML = `<p>${msg}</p>`; return; }
+  box.innerHTML = st === 'on'
+    ? `<p><span class="okc">✓ Ενεργές σε αυτή τη συσκευή.</span> Ειδοποιείστε για αλλαγές προγράμματος που σας ζητούνται, έκτακτες εφημερίες${portalOf(S).user?.direction ? ' και απαντήσεις συναδέλφων' : ''}.</p>
+       <p class="row"><button id="pushTest">Δοκιμαστική ειδοποίηση</button><button id="pushOff">Απενεργοποίηση</button></p>`
+    : `<p>Λάβετε ειδοποίηση στο κινητό όταν σας ζητείται αλλαγή ώρας ή σας ανατίθεται έκτακτη εφημερία, ακόμη κι αν η εφαρμογή είναι κλειστή. Το κείμενο φτάνει κρυπτογραφημένο και δεν περιέχει στοιχεία μαθητών.</p>
+       <p><button class="primary" id="pushOn">Ενεργοποίηση ειδοποιήσεων</button></p>`;
+  const run = (id, f) => { const b = $('#' + id); if (b) b.onclick = async () => { b.disabled = true; try { await f(); } catch (e) { toast(e.message, 'err'); } fillPush(S); }; };
+  run('pushOn', async () => { await pushEnable(S); toast('Οι ειδοποιήσεις ενεργοποιήθηκαν.'); });
+  run('pushOff', async () => { await pushDisable(S); toast('Οι ειδοποιήσεις απενεργοποιήθηκαν.'); });
+  run('pushTest', async () => { const n = await pushTest(S); toast(n ? 'Στάλθηκε — θα εμφανιστεί σε λίγα δευτερόλεπτα.' : 'Δεν παραδόθηκε· απενεργοποιήστε και ενεργοποιήστε ξανά.', n ? 'ok' : 'warn'); });
 }
 
 /* ---------- ημερομηνίες ---------- */

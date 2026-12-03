@@ -287,3 +287,4 @@ dialog.pick .list button { text-align: left; }
 [hidden] { display: none !important; }
 /* αλλαγή ημέρας που περιμένει απάντηση */
 .card.ask { border: 2px solid var(--warn); }
+#portalCard h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
