@@ -1,0 +1,8 @@
+# ποτέ πραγματικά δεδομένα μαθητών στο repo
+*.tapp
+*.xls
+*.xlsx
+*.csv
+data/
+.DS_Store
+Thumbs.db
