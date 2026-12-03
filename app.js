@@ -958,5 +958,6 @@ let hiddenAt = 0;   // κλείδωμα αν η εφαρμογή μείνει σ
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
   else if (store.isOpen() && Date.now() - hiddenAt > 10 * 60 * 1000) lock();
+  else if (store.isOpen() && S && UI.view === 'today') autoSync(S, persist).then(ch => { if (ch && UI.view === 'today' && store.isOpen()) render(); });   // π.χ. νέα αλλαγή ημέρας
 });
 render();

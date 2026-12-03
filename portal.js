@@ -5,7 +5,7 @@ import { $, $$, h, upper, today, fmtDate, dayName, toast } from './util.js';
 
 export const PORTAL = 'https://2epalkomotini-portal.edu.gr';
 const API = PORTAL + '/api/app.php';
-const STALE_MS = 60 * 60 * 1000;   // αυτόματος συγχρονισμός αν πέρασε πάνω από μία ώρα
+const STALE_MS = 10 * 60 * 1000;   // αυτόματη ενημέρωση αν πέρασαν πάνω από 10 λεπτά (π.χ. για αλλαγές ημέρας)
 
 export const portalOf = S => (S.portal ||= { token: '', user: null, data: null, syncedAt: '', map: {} });
 export const connected = S => !!portalOf(S).token;
@@ -58,6 +58,13 @@ export async function login(S, persist, username, password, askCode) {
 export const vaultGet = token => call('vault', { token });                       // → { rev, data|null, updated_at, device }
 export const vaultPut = (token, base_rev, data) =>                              // → { rev } ή 409 { error:'conflict', rev }
   call('vault', { method: 'POST', token, body: { base_rev, data, device: device() } });
+/** Απάντηση σε αλλαγή ημέρας (Αποδέχομαι / Δεν μπορώ) */
+export async function answerChange(S, persist, askId, yes) {
+  const P = portalOf(S);
+  const r = await call('change_answer', { method: 'POST', token: P.token, body: { ask: askId, yes } });
+  await sync(S, persist);
+  return r.message || '';
+}
 export const vaultDelete = token => call('vault_delete', { method: 'POST', token, body: {} });
 
 export async function logout(S, persist) {
@@ -183,6 +190,13 @@ export function viewToday(ctx) {
       <button class="ghost" id="dNext" ${idx >= days.length - 1 ? 'disabled' : ''} aria-label="Επόμενη ημέρα">›</button>
     </div>
     ${P.token ? '' : `<p class="warn small">Η σύνδεση με την Πύλη έληξε· δείχνονται τα τελευταία στοιχεία. <button class="link" id="reconn">Σύνδεση ξανά</button></p>`}
+    ${(D?.asks || []).map(a => `<div class="card ask">
+      <h2>Αλλαγή προγράμματος · ${h(dayName(a.d))} ${fmtDate(a.d).slice(0, 5)}</h2>
+      <p class="small">Λόγω απουσίας συναδέλφου, μπορείτε να κάνετε:</p>
+      <ul class="plain">${a.items.map(it => `<li><b>${h(it.secs)}</b> · ${h(it.subject)}: την <b>${it.to}η ώρα</b> αντί για την ${it.from}η</li>`).join('')}</ul>
+      ${a.note ? `<p class="muted small">${h(a.note)}</p>` : ''}
+      <p class="row"><button class="primary askY" data-id="${a.id}">Αποδέχομαι</button><button class="askN" data-id="${a.id}">Δεν μπορώ</button></p>
+    </div>`).join('')}
     <div class="card">
       <h2>Οι ώρες μου</h2>
       ${!day ? '<p class="muted">—</p>' : day.closed ? `<p><b>${h(day.closed)}</b> · δεν γίνονται μαθήματα.</p>` : !day.hours.length ? '<p class="muted">Δεν έχετε μάθημα αυτή την ημέρα.</p>' : `
@@ -190,10 +204,10 @@ export function viewToday(ctx) {
         const p = periods[hr.hour]; const l = done(hr);
         return `<li>
           <span class="hn">${hr.hour}η<small>${p ? h(p.start) + '–' + h(p.end) : ''}</small></span>
-          <span class="hs"><b>${h(hr.secs)}</b> · ${h(hr.subject)}${hr.room ? ` <span class="muted small">(${h(hr.room)})</span>` : ''}${hr.changed ? ' <span class="chip-warn">αλλαγή</span>' : ''}</span>
+          <span class="hs"><b>${h(hr.secs)}</b> · ${h(hr.subject)}${hr.room ? ` <span class="muted small">(${h(hr.room)})</span>` : ''}${hr.changed ? ` <span class="chip-warn">αλλαγή${hr.from ? ': αντί ' + hr.from + 'ης' : ''}</span>` : ''}</span>
           <button class="${l ? '' : 'primary'} hb" data-hr="${i}">${l ? `✓ ${l.absent.length ? l.absent.length + ' απ.' : 'όλοι'}` : 'Απουσίες'}</button>
         </li>`; }).join('')}</ul>`}
-      ${day?.duty?.length ? `<p class="small">🛡 Εφημερία: ${day.duty.map(x => `${x.after === 0 ? 'πριν την 1η' : 'μετά την ' + x.after + 'η'} · <b>${h(x.pos)}</b>`).join(' · ')}</p>` : ''}
+      ${day?.duty?.length ? `<p class="small">🛡 Εφημερία: ${day.duty.map(x => `${x.after === 0 ? 'πριν την 1η' : 'μετά την ' + x.after + 'η'} · <b>${h(x.pos)}</b>${x.extra ? ` <span class="chip-warn">έκτακτη${x.instead ? ', αντί ' + h(x.instead) : ''}</span>` : ''}`).join(' · ')}</p>` : ''}
     </div>
     ${day ? weatherCard(D?.weather, day.d) : ''}
     ${exWeek.length ? `<div class="card"><h2>Διαγωνίσματα της εβδομάδας</h2><ul class="plain">${exWeek.map(e => `
@@ -211,6 +225,16 @@ export function viewToday(ctx) {
   if ($('#resync')) $('#resync').onclick = async () => {
     try { await sync(S, persist); toast('Ενημερώθηκε από την Πύλη.'); viewToday(ctx); } catch (e) { toast(e.message, 'err'); if (!portalOf(S).token) viewToday(ctx); }
   };
+  const answer = yes => async e => {
+    const b = e.currentTarget;
+    if (!yes && !confirm('Δεν μπορείτε; Θα αναζητηθεί άλλη λύση.')) return;
+    $$('.askY, .askN').forEach(x => { x.disabled = true; });
+    try { toast(await answerChange(S, persist, Number(b.dataset.id), yes)); }
+    catch (err) { toast(err.message, 'err'); }
+    viewToday(ctx);
+  };
+  $$('.askY').forEach(b => b.onclick = answer(true));
+  $$('.askN').forEach(b => b.onclick = answer(false));
   $$('.hb').forEach(b => b.onclick = () => {
     const hr = day.hours[Number(b.dataset.hr)];
     const c = matchCourse(S, hr);
