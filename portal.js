@@ -1,9 +1,9 @@
-// Σύνδεση με την Πύλη (2epalkomotini-portal.edu.gr).
+// Σύνδεση με την Πύλη (2epalkomotini-portal.gr).
 // Από την Πύλη έρχονται ΜΟΝΟ στοιχεία του σχολείου: πρόγραμμα, εφημερίες, ανακοινώσεις, διαγωνίσματα.
 // Προς την Πύλη δεν στέλνεται τίποτα για μαθητές σε αναγνώσιμη μορφή (μόνο η κρυπτογραφημένη θυρίδα συγχρονισμού). Το token φυλάγεται κρυπτογραφημένο μαζί με τα υπόλοιπα δεδομένα.
 import { $, $$, h, upper, today, fmtDate, dayName, toast } from './util.js';
 
-export const PORTAL = 'https://2epalkomotini-portal.edu.gr';
+export const PORTAL = 'https://2epalkomotini-portal.gr';
 const API = PORTAL + '/api/app.php';
 const STALE_MS = 10 * 60 * 1000;   // αυτόματη ενημέρωση αν πέρασαν πάνω από 10 λεπτά (π.χ. για αλλαγές ημέρας)
 

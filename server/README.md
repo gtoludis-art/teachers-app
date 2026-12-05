@@ -1,6 +1,6 @@
 # Server: συγχρονισμός συσκευών
 
-Το `vault.php` μπαίνει δίπλα στο `api/app.php` της Πύλης (2epalkomotini-portal.edu.gr).
+Το `vault.php` μπαίνει δίπλα στο `api/app.php` της Πύλης (2epalkomotini-portal.gr).
 
 1. Ανεβάστε το `vault.php` στον φάκελο `api/`.
 2. Στο `app.php`, πριν το τελικό `fail('Άγνωστη ενέργεια.' …)`, προσθέστε:
