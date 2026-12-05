@@ -1,7 +1,8 @@
+import { ic } from './icons.js';
 // Σύνδεση με την Πύλη (2epalkomotini-portal.gr).
 // Από την Πύλη έρχονται ΜΟΝΟ στοιχεία του σχολείου: πρόγραμμα, εφημερίες, ανακοινώσεις, διαγωνίσματα.
 // Προς την Πύλη δεν στέλνεται τίποτα για μαθητές σε αναγνώσιμη μορφή (μόνο η κρυπτογραφημένη θυρίδα συγχρονισμού). Το token φυλάγεται κρυπτογραφημένο μαζί με τα υπόλοιπα δεδομένα.
-import { $, $$, h, upper, today, fmtDate, dayName, toast } from './util.js';
+import { $, $$, h, upper, today, fmtDate, dayName, toast, stKey, fullName } from './util.js';
 
 export const PORTAL = 'https://2epalkomotini-portal.gr';
 const API = PORTAL + '/api/app.php';
@@ -207,6 +208,19 @@ function weatherCard(W, dayD) {
 /* ---------- οθόνη «Σήμερα» ---------- */
 const WD = d => dayName(d).slice(0, 3);
 
+// σχολικός περίπατος όλου του σχολείου: τον δηλώνει η Διεύθυνση, συνήθως το πρωί της ίδιας ημέρας
+function walkCard(P, D) {
+  if (!P.user?.direction || !P.token) return '';
+  const t = today(), walks = D?.walks || [], wd = new Date(t + 'T12:00').getDay();
+  const others = walks.filter(d => d !== t);
+  return `<div class="card"><h2>🚶 Σχολικός περίπατος</h2>
+    ${walks.includes(t) ? `<p><b>Σήμερα: σχολικός περίπατος όλου του σχολείου.</b></p><p><button class="walkBtn" data-d="${t}" data-on="0">Ακύρωση περιπάτου</button></p>`
+      : wd >= 1 && wd <= 5 ? `<p><button class="primary walkBtn" data-d="${t}" data-on="1">🚶 Σήμερα περίπατος</button></p>` : ''}
+    ${others.map(d => `<p class="small">${h(dayName(d))} ${fmtDate(d).slice(0, 5)}: περίπατος · <button class="link walkBtn" data-d="${d}" data-on="0">ακύρωση</button></p>`).join('')}
+    <details><summary class="small">Άλλη ημέρα</summary><p class="row"><input type="date" id="walkD" min="${t}"><button class="walkBtn" data-on="1" data-pick="1">Δήλωση</button></p></details>
+    <p class="muted small">Η ημέρα γίνεται κλειστή (Υπόλοιπο ωρών, Ημερολόγιο διαγωνισμάτων, σελίδα μαθητών) και στέλνεται ειδοποίηση σε όλους. Όσοι έχουν διαγώνισμα εκείνη την ημέρα βλέπουν πρόταση νέας ημερομηνίας.</p></div>`;
+}
+
 export function viewToday(ctx) {
   const { S, persist, UI, openRoll, goSettings } = ctx;
   const P = portalOf(S);
@@ -221,7 +235,19 @@ export function viewToday(ctx) {
     return;
   }
   const days = (D?.days || []).filter(x => x);
-  const idx = Math.max(0, days.findIndex(x => x.d >= (UI.todayDate || today())));
+  // Χωρίς επιλεγμένη ημέρα: σήμερα, ή —αν τελείωσε η τελευταία ώρα, είναι αργία ή δεν έχετε μάθημα— η επόμενη ημέρα με μαθήματα
+  const t0 = today();
+  let idx, rolled = false;
+  if (UI.todayDate) idx = Math.max(0, days.findIndex(x => x.d >= UI.todayDate));
+  else {
+    const per = Object.fromEntries((D?.periods || []).map(p => [p.n, p]));
+    const toMin = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+    const now = new Date(), nm = now.getHours() * 60 + now.getMinutes();
+    const over = x => { if (x.d !== t0) return false; const e = (x.hours || []).map(hr => toMin(per[hr.hour]?.end)).filter(v => v !== null); return e.length > 0 && nm >= Math.max(...e); };
+    idx = days.findIndex(x => x.d >= t0 && !x.closed && (x.hours || []).length && !over(x));
+    if (idx < 0) idx = Math.max(0, days.findIndex(x => x.d >= t0));
+    else rolled = days[idx].d !== t0 && days.some(x => x.d === t0 && !x.closed && (x.hours || []).length);
+  }
   const day = days[idx] || null;
   const periods = Object.fromEntries((D?.periods || []).map(p => [p.n, p]));
   const isToday = day?.d === today();
@@ -240,6 +266,7 @@ export function viewToday(ctx) {
       <div class="center"><b>${h(title)}</b><div class="muted small">${day ? `${dayName(day.d)} ${fmtDate(day.d)}` : 'Δεν υπάρχουν ημέρες'}</div></div>
       <button class="ghost" id="dNext" ${idx >= days.length - 1 ? 'disabled' : ''} aria-label="Επόμενη ημέρα">›</button>
     </div>
+    ${rolled ? '<p class="muted small center">Οι σημερινές ώρες τελείωσαν· δείχνονται οι επόμενες. Με ‹ βλέπετε τις σημερινές.</p>' : ''}
     ${P.token ? '' : `<p class="warn small">Η σύνδεση με την Πύλη έληξε· δείχνονται τα τελευταία στοιχεία. <button class="link" id="reconn">Σύνδεση ξανά</button></p>`}
     ${(D?.asks || []).map(a => `<div class="card ask">
       <h2>Αλλαγή προγράμματος · ${h(dayName(a.d))} ${fmtDate(a.d).slice(0, 5)}</h2>
@@ -248,6 +275,17 @@ export function viewToday(ctx) {
       ${a.note ? `<p class="muted small">${h(a.note)}</p>` : ''}
       <p class="row"><button class="primary askY" data-id="${a.id}">Αποδέχομαι</button><button class="askN" data-id="${a.id}">Δεν μπορώ</button></p>
     </div>`).join('')}
+    ${(D?.withAsks || []).length ? `<div class="card ask"><h2>Είναι μαζί σας;</h2>
+      <p class="small">Συνάδελφοι σημείωσαν απόντες μαθητές που είναι μαζί σας. Αν ήταν, η απουσία τους δικαιολογείται.</p>
+      <ul class="plain wasks">${D.withAsks.map(w => `<li>
+        <b class="wnm" data-k="${h(w.k)}">${h(w.nm || 'Μαθητής')}</b> · ${h(w.secs)} · ${WD(w.d)} ${fmtDate(w.d).slice(0, 5)}, ${w.hour}η ώρα
+        <span class="muted small">(${h(w.from)}${w.subject ? ', ' + h(w.subject) : ''})</span>
+        <span class="row"><button class="primary wY" data-id="${w.id}">Ναι, ήταν μαζί μου</button><button class="wN" data-id="${w.id}">Όχι</button></span></li>`).join('')}</ul>
+    </div>` : ''}
+    ${P.user?.psych ? `<div class="card"><h2>Συναντήσεις μαθητών</h2>
+      <p class="small">Δηλώστε από πριν τις συναντήσεις σας με μαθητές. Οι συνάδελφοι της ώρας βλέπουν μόνο «Συνάντηση στη Διεύθυνση».</p>
+      <p><button class="primary" id="goMeet">Συναντήσεις →</button></p></div>` : ''}
+    ${walkCard(P, D)}
     <div class="card">
       <h2>Οι ώρες μου</h2>
       ${!day ? '<p class="muted">—</p>' : day.closed ? `<p><b>${h(day.closed)}</b> · δεν γίνονται μαθήματα.</p>` : !day.hours.length ? '<p class="muted">Δεν έχετε μάθημα αυτή την ημέρα.</p>' : `
@@ -256,12 +294,15 @@ export function viewToday(ctx) {
         return `<li>
           <span class="hn">${hr.hour}η<small>${p ? h(p.start) + '–' + h(p.end) : ''}</small></span>
           <span class="hs"><b>${h(hr.secs)}</b> · ${h(hr.subject)}${hr.room ? ` <span class="muted small">(${h(hr.room)})</span>` : ''}${hr.changed ? ` <span class="chip-warn">αλλαγή${hr.from ? ': αντί ' + hr.from + 'ης' : ''}</span>` : ''}</span>
-          <button class="${l ? '' : 'primary'} hb" data-hr="${i}">${l ? `✓ ${l.absent.length ? l.absent.length + ' απ.' : 'όλοι'}` : 'Απουσίες'}</button>
+          <span class="hbtns"><button class="${l ? '' : 'primary'} hb" data-hr="${i}">${l ? `✓ ${l.absent.length ? l.absent.length + ' απ.' : 'όλοι'}` : 'Απουσίες'}</button>${hr.k && (!P.syl || P.syl.tracks.some(t => t.rows.includes(hr.k))) ? `<button class="sylb" data-k="${h(hr.k)}" title="Διδαχθείσα ύλη">${ic('syl')} Ύλη</button>` : ''}</span>
         </li>`; }).join('')}</ul>`}
       ${day?.duty?.length ? `<p class="small">🛡 Εφημερία: ${day.duty.map(x => `${x.after === 0 ? 'πριν την 1η' : 'μετά την ' + x.after + 'η'} · <b>${h(x.pos)}</b>${x.extra ? ` <span class="chip-warn">έκτακτη${x.instead ? ', αντί ' + h(x.instead) : ''}</span>` : ''}`).join(' · ')}</p>` : ''}
     </div>
     ${day ? weatherCard(D?.weather, day.d) : ''}
-    ${exWeek.length ? `<div class="card"><h2>Διαγωνίσματα της εβδομάδας</h2><ul class="plain">${exWeek.map(e => `
+    ${(D?.exmoved || []).length ? `<div class="card ask"><h2>Διαγωνίσματα · νέα ημερομηνία</h2>
+      <p class="small">${D.exmoved.length === 1 ? 'Ένα διαγώνισμά σας χρειάζεται' : D.exmoved.length + ' διαγωνίσματά σας χρειάζονται'} νέα ημερομηνία (νέο ωρολόγιο ή κλειστή ημέρα): ${D.exmoved.map(m => h(m.secs) + ' ' + fmtDate(m.d).slice(0, 5)).join(', ')}.</p>
+      <p><button class="primary" id="goExMv">Δείτε τις προτάσεις</button></p></div>` : ''}
+    ${exWeek.length ? `<div class="card"><h2>Διαγωνίσματα της εβδομάδας <button class="link small" id="goExCal">όλο το ημερολόγιο →</button></h2><ul class="plain">${exWeek.map(e => `
       <li>${WD(e.d)} ${fmtDate(e.d).slice(0, 5)}${e.period ? ` · ${e.period}η` : ''} · <b>${h(e.secs)}</b> ${h(e.subject)} <span class="muted small">${e.kind === 'test' ? 'τεστ' : 'διαγώνισμα'}${e.note ? ' · ' + h(e.note) : ''}</span></li>`).join('')}</ul></div>` : ''}
     <div class="card"><h2>Ανακοινώσεις</h2>
       ${anns.length ? anns.map(a => `<div class="ann ${a.pinned ? 'pin' : ''}">${a.title ? `<b>${a.pinned ? '📌 ' : ''}${h(a.title)}</b><br>` : a.pinned ? '📌 ' : ''}<span class="pre">${h(a.body)}</span>
@@ -270,8 +311,21 @@ export function viewToday(ctx) {
     <p class="muted small center">Πύλη: ${h(P.user?.name || '')}${P.syncedAt ? ` · ενημέρωση ${new Date(P.syncedAt).toLocaleString('el-GR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}
       ${P.token ? ' · <button class="link" id="resync">Ανανέωση</button>' : ''}</p>`;
 
+  if ($('#goExMv')) $('#goExMv').onclick = () => document.querySelector('.tabs button[data-v="excal"]')?.click();
+  if ($('#goExCal')) $('#goExCal').onclick = () => document.querySelector('.tabs button[data-v="excal"]')?.click();
   $('#dPrev').onclick = () => { UI.todayDate = days[idx - 1].d; viewToday(ctx); };
   $('#dNext').onclick = () => { UI.todayDate = days[idx + 1].d; viewToday(ctx); };
+  $$('.sylb').forEach(b => b.onclick = () => ctx.openSyl?.(b.dataset.k, day.d));
+  $$('.walkBtn').forEach(b => b.onclick = async () => {
+    const d = b.dataset.pick ? $('#walkD').value : b.dataset.d, on = b.dataset.on === '1';
+    if (!d) { $('#walkD')?.focus(); return; }
+    const when = (d === today() ? 'σήμερα, ' : '') + dayName(d) + ' ' + fmtDate(d).slice(0, 5);
+    if (!confirm(on ? `Σχολικός περίπατος όλου του σχολείου ${when};\n\nΗ ημέρα γίνεται κλειστή και στέλνεται ειδοποίηση σε όλους.` : `Ακύρωση του περιπάτου (${when});\n\nΤα μαθήματα γίνονται κανονικά και στέλνεται ειδοποίηση σε όλους.`)) return;
+    b.disabled = true;
+    try { const r = await call('walk', { method: 'POST', token: P.token, body: { d, on } }); toast(r.message); await sync(S, persist).catch(() => {}); }
+    catch (e) { toast(e.message, 'err'); }
+    viewToday(ctx);
+  });
   if ($('#reconn')) $('#reconn').onclick = goSettings;
   if ($('#resync')) $('#resync').onclick = async () => {
     try { await sync(S, persist); toast('Ενημερώθηκε από την Πύλη.'); viewToday(ctx); } catch (e) { toast(e.message, 'err'); if (!portalOf(S).token) viewToday(ctx); }
@@ -285,6 +339,22 @@ export function viewToday(ctx) {
     viewToday(ctx);
   };
   $$('.askY').forEach(b => b.onclick = answer(true));
+  if ($('#goMeet')) $('#goMeet').onclick = () => ctx.openMeet?.();
+  // «Είναι μαζί σας;»: ονοματεπώνυμο από τους μαθητές της συσκευής, αν τους έχετε
+  if ($$('.wnm').length && S.students?.length) Promise.all(S.students.map(async s => [await stKey(s.surname, s.first), s])).then(ks => {
+    const m = new Map(ks);
+    $$('.wnm').forEach(e => { const s = m.get(e.dataset.k); if (s) e.textContent = fullName(s); });
+  });
+  const wAnswer = ok => async e => {
+    const b = e.currentTarget;
+    if (!ok && !confirm('Ο μαθητής ΔΕΝ ήταν μαζί σας; Ο/Η συνάδελφος θα ενημερωθεί και η απουσία μένει αδικαιολόγητη.')) return;
+    $$('.wY, .wN').forEach(x => { x.disabled = true; });
+    try { const r = await call('with_answer', { method: 'POST', token: P.token, body: { id: Number(b.dataset.id), ok } }); toast(r.message); await sync(S, persist).catch(() => {}); }
+    catch (err) { toast(err.message, 'err'); }
+    viewToday(ctx);
+  };
+  $$('.wY').forEach(b => b.onclick = wAnswer(true));
+  $$('.wN').forEach(b => b.onclick = wAnswer(false));
   $$('.askN').forEach(b => b.onclick = answer(false));
   $$('.hb').forEach(b => b.onclick = () => {
     const hr = day.hours[Number(b.dataset.hr)];
@@ -325,7 +395,7 @@ export function settingsCard(S) {
     </form>
     <p class="muted small">Ο κωδικός της Πύλης δεν αποθηκεύεται· κρατιέται μόνο ένα κλειδί σύνδεσης, κρυπτογραφημένο στη συσκευή.</p></div>`;
 }
-export function bindSettingsCard(S, persist, rerender) {
+export function bindSettingsCard(S, persist, rerender, afterLogin) {
   if ($('#pLogin')) $('#pLogin').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target), btn = $('button', e.target);
@@ -333,7 +403,7 @@ export function bindSettingsCard(S, persist, rerender) {
     try {
       const ok = await login(S, persist, String(f.get('u')).trim(), String(f.get('p')),
         async () => (prompt('Ο 6ψήφιος κωδικός από την εφαρμογή επαλήθευσης (Google Authenticator κ.λπ.):') || '').replace(/\s/g, ''));
-      if (ok) { toast('Συνδέθηκε με την Πύλη.'); rerender(true); } else { btn.disabled = false; btn.textContent = 'Σύνδεση'; }
+      if (ok) { if (afterLogin) await afterLogin(String(f.get('p'))); toast('Συνδέθηκε με την Πύλη.'); rerender(true); } else { btn.disabled = false; btn.textContent = 'Σύνδεση'; }
     } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = 'Σύνδεση'; }
   };
   if ($('#pushBox')) fillPush(S);
@@ -352,12 +422,16 @@ async function fillPush(S) {
   if (msg) { box.innerHTML = `<p>${msg}</p>`; return; }
   box.innerHTML = st === 'on'
     ? `<p><span class="okc">✓ Ενεργές σε αυτή τη συσκευή.</span> Ειδοποιείστε για αλλαγές προγράμματος που σας ζητούνται, έκτακτες εφημερίες${portalOf(S).user?.direction ? ' και απαντήσεις συναδέλφων' : ''}.</p>
+       <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" id="dutyRem" style="width:auto;margin-top:3px" disabled> <span>🛡 <b>Υπενθύμιση εφημερίας</b>: 2΄ πριν χτυπήσει για διάλειμμα (πρωινή: 20΄ πριν την 1η ώρα)</span></label>
        <p class="row"><button id="pushTest">Δοκιμαστική ειδοποίηση</button><button id="pushOff">Απενεργοποίηση</button></p>`
-    : `<p>Λάβετε ειδοποίηση στο κινητό όταν σας ζητείται αλλαγή ώρας ή σας ανατίθεται έκτακτη εφημερία, ακόμη κι αν η εφαρμογή είναι κλειστή. Το κείμενο φτάνει κρυπτογραφημένο και δεν περιέχει στοιχεία μαθητών.</p>
+    : `<p>Λάβετε ειδοποίηση στο κινητό όταν σας ζητείται αλλαγή ώρας, σας ανατίθεται έκτακτη εφημερία ή πλησιάζει η εφημερία σας, ακόμη κι αν η εφαρμογή είναι κλειστή. Το κείμενο φτάνει κρυπτογραφημένο και δεν περιέχει στοιχεία μαθητών.</p>
        <p><button class="primary" id="pushOn">Ενεργοποίηση ειδοποιήσεων</button></p>`;
   const run = (id, f) => { const b = $('#' + id); if (b) b.onclick = async () => { b.disabled = true; try { await f(); } catch (e) { toast(e.message, 'err'); } fillPush(S); }; };
   run('pushOn', async () => { await pushEnable(S); toast('Οι ειδοποιήσεις ενεργοποιήθηκαν.'); });
   run('pushOff', async () => { await pushDisable(S); toast('Οι ειδοποιήσεις απενεργοποιήθηκαν.'); });
+  const dr = $('#dutyRem');
+  if (dr) portalApi(S, 'duty_pref').then(j => { dr.checked = !!j.on; dr.disabled = false; }).catch(() => {});
+  if (dr) dr.onchange = async () => { dr.disabled = true; try { const j = await portalApi(S, 'duty_pref', { method: 'POST', body: { on: dr.checked } }); dr.checked = !!j.on; toast(j.on ? 'Η υπενθύμιση εφημερίας ενεργοποιήθηκε.' : 'Η υπενθύμιση εφημερίας απενεργοποιήθηκε.'); } catch (e) { dr.checked = !dr.checked; toast(e.message, 'err'); } dr.disabled = false; };
   run('pushTest', async () => { const n = await pushTest(S); toast(n ? 'Στάλθηκε — θα εμφανιστεί σε λίγα δευτερόλεπτα.' : 'Δεν παραδόθηκε· απενεργοποιήστε και ενεργοποιήστε ξανά.', n ? 'ok' : 'warn'); });
 }
 

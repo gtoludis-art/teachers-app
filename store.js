@@ -136,6 +136,19 @@ export const store = {
     return data;
   },
 
+  // ο κωδικός άλλαξε σε άλλη συσκευή: το νέο «τύλιγμα» από την Πύλη ανοίγει το ίδιο κλειδί και τα δεδομένα εδώ (null αν όχι)
+  async unlockViaRemote(text, secret) {
+    let f; try { f = JSON.parse(text); } catch { return null; }
+    if (!f.pw) return null;
+    const w = { salt: unb64(f.pw.salt), iv: unb64(f.pw.iv), ct: unb64(f.pw.ct), iter: f.pw.iter, at: f.pw.at };
+    let raw; try { raw = await unwrapWith(secret, w); } catch { return null; }
+    const v = await kvGet('vault'); if (!v) return null;
+    let data; try { data = await open(await keyOf(raw), v); } catch { return null; }
+    await setRaw(raw);
+    await kvSet('pw', w);
+    return data;
+  },
+
   async save(data) {
     if (!KEY) throw new Error('Η εφαρμογή είναι κλειδωμένη.');
     const box = await seal(KEY, data);

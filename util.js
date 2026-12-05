@@ -9,6 +9,18 @@ export const uid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 10);
 export const upper = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 export const fullName = s => `${s.surname} ${s.first}`;
 export const byName = (a, b) => fullName(a).localeCompare(fullName(b), 'el');
+// Κλειδί μαθητή για την Πύλη («Είναι με…», «Συνάντηση στη Διεύθυνση»): SHA-256 του ονοματεπωνύμου.
+// Ο server δεν βλέπει ποτέ το όνομα· ταιριάζει μόνο κλειδιά που υπολογίζει κάθε συσκευή από τους δικούς της μαθητές.
+const KEYC = new Map();
+export async function stKey(surname, first) {
+  const n = 'pyli-st|' + upper(surname).replace(/[^Α-ΩA-Z]/g, '') + '|' + upper(first).replace(/[^Α-ΩA-Z]/g, '');
+  if (!KEYC.has(n)) {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(n));
+    KEYC.set(n, [...new Uint8Array(b)].slice(0, 16).map(x => x.toString(16).padStart(2, '0')).join(''));
+  }
+  return KEYC.get(n);
+}
+export const nmShort = s => `${upper(s.surname).slice(0, 1)}. ${s.first}`;   // «Π. Κώστας»
 
 export const today = () => new Date().toLocaleDateString('sv-SE');           // ΕΕΕΕ-ΜΜ-ΗΗ, τοπική ώρα
 export const fmtDate = d => d ? d.split('-').reverse().join('/') : '';        // ΗΗ/ΜΜ/ΕΕΕΕ

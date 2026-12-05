@@ -1,19 +1,21 @@
 // Service worker: κρατά τα αρχεία της εφαρμογής για χρήση χωρίς internet.
 // Δεν αγγίζει ποτέ δεδομένα μαθητών (αυτά είναι στο IndexedDB, κρυπτογραφημένα).
-const VERSION = 'v0.14.2';
-const FILES = ['./', 'index.html', 'app.js', 'store.js', 'util.js', 'xls.js', 'merge.html', 'merge.js', 'quiz.js', 'quizui.js', 'leaves.js', 'leavesui.js', 'portal.js', 'cloud.js', 'coffee.js', 'xmas.js', 'data/leaves_catalog.json', 'data/leaves_decisions.json', 'data/emblem.png', 'vendor/qrcode.mjs', 'vendor/jsQR.js', 'vendor/xlsx.full.min.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const VERSION = 'v0.29.5';
+const FILES = ['./', 'index.html', 'app.js', 'store.js', 'util.js', 'xls.js', 'merge.html', 'merge.js', 'quiz.js', 'quizui.js', 'leaves.js', 'leavesui.js', 'portal.js', 'cloud.js', 'coffee.js', 'exams.js', 'syl.js', 'hl.js', 'tt.js', 'lvbox.js', 'icons.js', 'grbox.js', 'sig.js', 'xmas.js', 'data/leaves_catalog.json', 'data/leaves_decisions.json', 'data/emblem.png', 'vendor/qrcode.mjs', 'vendor/jsQR.js', 'vendor/xlsx.full.min.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));   // πάντα τα νέα αρχεία, όχι από την προσωρινή μνήμη του browser
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 // πρώτα το δίκτυο (για να έρχονται οι ενημερώσεις), αλλιώς από την προσωρινή μνήμη
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;   // οι κλήσεις στην Πύλη περνούν απείραχτες
   e.respondWith(
-    fetch(e.request).then(r => {
+    // ο server κρατά τα αρχεία μία εβδομάδα στην προσωρινή μνήμη του browser· εδώ ζητάμε πάντα έλεγχο για νεότερη έκδοση
+    (e.request.mode === 'navigate' ? fetch(e.request) : fetch(new Request(e.request, { cache: 'no-cache' }))).then(r => {
       const copy = r.clone();
       caches.open(VERSION).then(c => c.put(e.request, copy));
       return r;

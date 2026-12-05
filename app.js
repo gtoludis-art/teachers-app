@@ -1,11 +1,20 @@
+import { ic } from './icons.js';
+import { sendBoxHtml, bindSendBox, regCardHtml, fillRegCard } from './grbox.js';
+import { sign as sigSign, fingerprint as sigFp } from './sig.js';
 import { store } from './store.js';
-import { $, $$, h, uid, upper, fullName, byName, today, fmtDate, dayName, periodOf, PERIODS, inWords, avg, fmt1, toast, download, pickFile } from './util.js';
+import { $, $$, h, uid, upper, fullName, byName, today, fmtDate, dayName, periodOf, PERIODS, inWords, avg, fmt1, toast, download, pickFile, stKey, nmShort } from './util.js';
 import { parseStudentList, parseGradeTemplate, fillGradeTemplate, buildAbsencesXls } from './xls.js';
 import { quizSection, stopCamera } from './quizui.js';
-import { viewLeaves, stopScan } from './leavesui.js';
-import { viewToday, settingsCard, bindSettingsCard, autoSync, connected, portalOf, portalLogin, sync as portalSync, pushRefresh } from './portal.js';
+import { viewLeaves, stopScan, isDirection } from './leavesui.js';
+import { viewToday, settingsCard, bindSettingsCard, autoSync, connected, portalOf, portalLogin, portalApi, sync as portalSync, pushRefresh, PORTAL, matchCourse } from './portal.js';
 import { viewCoffee, cupsStop } from './coffee.js';
+import { viewExams } from './exams.js';
+import { viewSyl, loadSyl } from './syl.js';
+import { viewHl, loadHl } from './hl.js';
+import { viewTt, loadTt } from './tt.js';
 import { initCloud, schedule, syncNow, status as cloudStatus, cloudOn, enable as cloudEnable, disable as cloudDisable, joinOther, fetchRemote, adoptRemote, wrapsChanged, pending as cloudPending } from './cloud.js';
+// στο κινητό κυλάει το #main (όχι η σελίδα): το scrollTo της εφαρμογής πηγαίνει και εκεί
+{ const st = window.scrollTo.bind(window); window.scrollTo = (x, y) => { st(x, y); const m = document.getElementById('main'); if (m && m.scrollHeight > m.clientHeight) m.scrollTop = typeof x === 'object' ? (x?.top || 0) : (y || 0); }; }
 
 /* ================= δεδομένα ================= */
 const EMPTY = () => ({
@@ -33,7 +42,10 @@ function migrate(d) {
   d.portal ||= { token: '', user: null, data: null, syncedAt: '', map: {} };
   return d;
 }
-const persist = async () => { await store.save(S); schedule(); };   // κάθε αποθήκευση → συγχρονισμός σε λίγα δευτερόλεπτα
+// ποιος χρησιμοποιεί την εφαρμογή σε αυτή τη συσκευή (μόνο όνομα και όνομα χρήστη Πύλης, για την οθόνη ξεκλειδώματος)
+const rememberWho = () => { try { if (S) localStorage.setItem('pyli.who', JSON.stringify({ name: S.teacher?.name || '', user: S.portal?.user?.username || '' })); } catch { /* χωρίς αποθήκευση */ } };
+const readWho = () => { try { return JSON.parse(localStorage.getItem('pyli.who') || 'null'); } catch { return null; } };
+const persist = async () => { await store.save(S); schedule(); rememberWho(); };   // κάθε αποθήκευση → συγχρονισμός σε λίγα δευτερόλεπτα
 
 const sec = id => S.sections.find(s => s.id === id);
 const course = id => S.courses.find(c => c.id === id);
@@ -59,64 +71,149 @@ function testAvg(c, st, period) {
   return avg(v);
 }
 
-/* ================= είσοδος ================= */
-function screenSetup() {
+/* ================= είσοδος: ένας κωδικός, της Πύλης =================
+ * Η εφαρμογή ανοίγει με το όνομα χρήστη και τον κωδικό της Πύλης. Ο ίδιος κωδικός κρυπτογραφεί τα δεδομένα
+ * στη συσκευή (το κλειδί δεδομένων είναι «τυλιγμένο» με αυτόν), οπότε ανοίγει και χωρίς internet.
+ * Αν ο κωδικός της Πύλης αλλάξει, ζητείται μία φορά ο προηγούμενος (ή ο κωδικός ανάκτησης). */
+const askCode = async () => (prompt('Ο 6ψήφιος κωδικός από την εφαρμογή επαλήθευσης (Google Authenticator κ.λπ.):') || '').replace(/\s/g, '');
+const SCHOOL = '2ο ΕΠΑΛ Κομοτηνής';
+const brandH = `<h1 class="brand">Πύλη Εκπαιδευτικών<small>${SCHOOL}</small></h1>`;
+
+// μετά το άνοιγμα: σύνδεση με την Πύλη στο παρασκήνιο, αν δεν υπάρχει ήδη, και ενεργός συγχρονισμός συσκευών
+let PW_HINT = null, autoJoinTried = false;   // ο κωδικός της εισόδου, μόνο στη μνήμη όσο η εφαρμογή είναι ανοιχτή (για αυτόματη ένωση συσκευών)
+async function portalBg(u, p) {
+  PW_HINT = p; autoJoinTried = false;
+  const P = portalOf(S);
+  if (P.cloud === undefined) P.cloud = true;
+  if (P.token || !u || !navigator.onLine) return;
+  try {
+    const r = await portalLogin(u, p, askCode);
+    if (!r || !S) return;
+    P.token = r.token; P.user = r.user;
+    await persist();
+    await portalSync(S, persist).catch(() => {});
+    schedule(300);
+    if (UI.view === 'today' || UI.view === 'settings') render();
+  } catch { /* χωρίς σύνδεση ή άλλος χρήστης: η εφαρμογή δουλεύει κανονικά */ }
+}
+
+// Αυτόματο Face ID / δακτυλικό: μόλις ανοίγει η εφαρμογή και όταν επιστρέφετε σε αυτή κλειδωμένη
+// (όχι αμέσως μετά από χειροκίνητο κλείδωμα). Αν το κινητό ζητά πάτημα ή ακυρωθεί, μένει το κουμπί.
+let bioAuto = true;
+function tryBioAuto() {
+  const b = $('#bio');
+  if (!bioAuto || !b || document.visibilityState !== 'visible') return;
+  bioAuto = false; b.dataset.auto = '1'; b.click();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !store.isOpen() && $('#bio')) { bioAuto = true; setTimeout(tryBioAuto, 250); }
+});
+
+async function screenLogin() {
+  const has = await store.exists();
+  const bio = has && await store.bioEnrolled();
+  const who = readWho();
   $('#app').innerHTML = `
     <div class="card narrow">
-      <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
-      <p>Τα στοιχεία των μαθητών σας μένουν <b>μόνο σε αυτή τη συσκευή</b>, κρυπτογραφημένα με τον κωδικό σας. Δεν στέλνονται πουθενά.</p>
+      ${brandH}
+      ${bio ? '<p><button class="primary wide" id="bio">🔓 Άνοιγμα με Face ID / δακτυλικό</button></p><p class="muted small center">ή με τα στοιχεία της Πύλης:</p>' : ''}
       <form id="f">
-        <label>Ονοματεπώνυμο εκπαιδευτικού <input name="name" required autocomplete="name"></label>
-        <label>Σχολείο <input name="school" placeholder="π.χ. 2ο ΕΠΑΛ Κομοτηνής"></label>
-        <label>Κωδικός (τουλάχιστον 8 χαρακτήρες) <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
-        <p class="muted small">Μπορείτε να βάλετε τον ίδιο κωδικό που έχετε στην Πύλη Εκπαιδευτικών, για να θυμάστε έναν.</p>
-        <label>Ξανά ο κωδικός <input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
-        <p class="muted small">Στο επόμενο βήμα θα πάρετε έναν <b>κωδικό ανάκτησης</b>, για την περίπτωση που ξεχάσετε τον κωδικό.</p>
-        <button class="primary">Δημιουργία</button>
+        <label>Όνομα χρήστη <input name="u" value="${h(who?.user || '')}" required autocomplete="username" autocapitalize="none" spellcheck="false" ${who?.user ? '' : 'autofocus'}></label>
+        <label>Κωδικός <input name="p" type="password" required autocomplete="current-password" ${who?.user && !bio ? 'autofocus' : ''}></label>
+        <button class="${bio ? '' : 'primary'}" id="go">Είσοδος</button>
       </form>
-      <p class="small"><b>Έχετε ήδη την εφαρμογή σε άλλη συσκευή;</b> <button class="link" id="fromPortal">Φέρτε τα δεδομένα σας μέσω της Πύλης</button></p>
-      <p class="muted small">ή <button class="link" id="restore">επαναφορά από αρχείο αντιγράφου</button></p>
+      <p class="muted small">Τα ίδια στοιχεία με την Πύλη Εκπαιδευτικών. ${has ? 'Ανοίγει και χωρίς internet.' : 'Την πρώτη φορά σε μια συσκευή χρειάζεται internet.'}</p>
+      <p class="muted small center">${has ? '<button class="link" id="forgot">Ξέχασα τον κωδικό</button>' : '<button class="link" id="restore">Επαναφορά από αρχείο αντιγράφου</button>'}</p>
     </div>`;
-  $('#fromPortal').onclick = screenFromPortal;
+  if ($('#forgot')) $('#forgot').onclick = screenForgot;
+  if ($('#restore')) $('#restore').onclick = () => restoreFlow(true);
+  if (bio) $('#bio').onclick = async () => {
+    const auto = $('#bio')?.dataset.auto === '1'; if ($('#bio')) $('#bio').dataset.auto = '';
+    try { S = migrate(await store.bioUnlock()); opened(); } catch (err) { if (!auto) toast(err.message, 'err'); }
+  };
+  if (bio) setTimeout(tryBioAuto, 300);
   $('#f').onsubmit = async e => {
     e.preventDefault();
-    const f = new FormData(e.target);
-    if (f.get('p1') !== f.get('p2')) return toast('Οι κωδικοί δεν ταιριάζουν.', 'err');
+    const f = new FormData(e.target), u = String(f.get('u')).trim(), p = String(f.get('p'));
+    const btn = $('#go'); btn.disabled = true; btn.textContent = 'Είσοδος…';
+    const fail = msg => { toast(msg, 'err'); btn.disabled = false; btn.textContent = 'Είσοδος'; };
+    if (has) {
+      // 1. στη συσκευή, με τον κωδικό (και χωρίς internet)
+      try { S = migrate(await store.unlock(p)); } catch { S = null; }
+      if (S) { opened(); portalBg(u, p); return; }
+      // 2. ο κωδικός δεν ανοίγει τα δεδομένα της συσκευής: είναι σωστός στην Πύλη;
+      let r;
+      try { r = await portalLogin(u, p, askCode); }
+      catch (err) { return fail(err.offline ? 'Λάθος κωδικός (ή χωρίς internet για έλεγχο στην Πύλη).' : err.message); }
+      if (!r) return fail('Η σύνδεση ακυρώθηκε.');
+      // 2α. άλλη συσκευή σας έχει ήδη περάσει στον νέο κωδικό: το ίδιο κλειδί ανοίγει και τα δεδομένα εδώ
+      try {
+        const remote = await fetchRemote(r.token);
+        if (remote.data) {
+          const d = await store.unlockViaRemote(remote.data, p);
+          if (d) { S = migrate(d); Object.assign(portalOf(S), { token: r.token, user: r.user }); await persist(); opened(); return; }
+        }
+      } catch { /* συνεχίζουμε με τον προηγούμενο κωδικό */ }
+      return screenOldPassword({ u, p, r, local: true });
+    }
+    // νέα συσκευή: σύνδεση στην Πύλη και δεδομένα από τις άλλες συσκευές, αν υπάρχουν
+    let r, remote;
+    try { r = await portalLogin(u, p, askCode); if (!r) return fail('Η σύνδεση ακυρώθηκε.'); remote = await fetchRemote(r.token); }
+    catch (err) { return fail(err.message); }
+    const P = { token: r.token, user: r.user, data: null, syncedAt: '', map: {}, cloud: true };
+    if (remote.data) {
+      try { await adoptRemote(remote, p, P); opened(); return; }
+      catch { return screenOldPassword({ u, p, r, remote, P }); }
+    }
     S = EMPTY();
-    S.teacher.name = String(f.get('name')).trim();
-    S.settings.school = String(f.get('school')).trim();
-    await store.create(String(f.get('p1')), S);
+    S.teacher.name = r.user?.name || u;
+    S.settings.school = SCHOOL;
+    S.portal = P;
+    await store.create(p, S);
     UI.view = 'classes';
     screenRecovery(await store.recCreate(), true);
   };
-  $('#restore').onclick = () => restoreFlow(true);
 }
 
-async function screenUnlock() {
-  const bio = await store.bioEnrolled();
+// ο κωδικός της Πύλης είναι σωστός, αλλά τα δεδομένα είναι κλειδωμένα με προηγούμενο κωδικό: ζητείται μία φορά
+function screenOldPassword({ u, p, r, local, remote, P }) {
   $('#app').innerHTML = `
     <div class="card narrow">
-      <h1 class="brand">Πύλη Εκπαιδευτικών<small>2ο ΕΠΑΛ Κομοτηνής</small></h1>
-      ${bio ? '<p><button class="primary wide" id="bio">🔓 Άνοιγμα με Face ID / δακτυλικό</button></p><p class="muted small center">ή με τον κωδικό:</p>' : ''}
+      ${brandH}
+      <h2>Μία φορά: ο προηγούμενος κωδικός</h2>
+      <p class="small">Συνδεθήκατε στην Πύλη. Τα δεδομένα ${local ? 'αυτής της συσκευής' : 'από τις άλλες συσκευές σας'} είναι όμως κλειδωμένα με τον <b>προηγούμενο κωδικό</b>:
+        τον κωδικό που είχε η εφαρμογή ή τον παλιό κωδικό της Πύλης. Γράψτε τον μία φορά· από εδώ και πέρα η εφαρμογή θα ανοίγει με τον κωδικό της Πύλης.</p>
       <form id="f">
-        <label>Κωδικός <input name="p" type="password" required ${bio ? '' : 'autofocus'} autocomplete="current-password"></label>
-        <button class="${bio ? '' : 'primary'}">Άνοιγμα</button>
+        <label>Προηγούμενος κωδικός ή κωδικός ανάκτησης <input name="old" type="password" required autocomplete="off"></label>
+        <button class="primary" id="go">Άνοιγμα</button>
       </form>
-      <p class="muted small center"><button class="link" id="forgot">Ξέχασα τον κωδικό</button></p>
+      ${local ? '' : '<p class="small"><button class="link" id="fresh">Δεν τον θυμάμαι — ξεκινώ με κενή εφαρμογή σε αυτή τη συσκευή</button></p>'}
+      <p><button class="link" id="back">← Πίσω</button></p>
     </div>`;
-  $('#forgot').onclick = screenForgot;
-  if (bio) $('#bio').onclick = async () => {
-    try {
-      S = migrate(await store.bioUnlock());
-      opened();
-    } catch (err) { toast(err.message, 'err'); }
+  $('#back').onclick = () => render();
+  if ($('#fresh')) $('#fresh').onclick = async () => {
+    if (!confirm('Θα ξεκινήσει κενή εφαρμογή σε αυτή τη συσκευή, χωρίς συγχρονισμό με τις άλλες. Συνέχεια;')) return;
+    S = EMPTY(); S.teacher.name = r.user?.name || u; S.settings.school = SCHOOL; S.portal = { ...P, cloud: false };
+    await store.create(p, S); UI.view = 'classes'; screenRecovery(await store.recCreate(), true);
   };
   $('#f').onsubmit = async e => {
     e.preventDefault();
+    const old = String(new FormData(e.target).get('old'));
     try {
-      S = migrate(await store.unlock(String(new FormData(e.target).get('p'))));
+      if (local) {
+        try { S = migrate(await store.unlock(old)); }
+        catch { S = migrate(await store.recUnlock(old)); }
+        Object.assign(portalOf(S), { token: r.token, user: r.user });
+      } else {
+        await adoptRemote(remote, old, P);
+      }
+      await store.setPassword(p);      // από εδώ και πέρα: ο κωδικός της Πύλης
+      PW_HINT = p; autoJoinTried = false;
+      await persist();
+      wrapsChanged();
+      toast('Έγινε. Από εδώ και πέρα η εφαρμογή ανοίγει με τον κωδικό της Πύλης.');
       opened();
-    } catch (err) { toast(err.message, 'err'); }
+    } catch { toast('Ούτε ο προηγούμενος κωδικός ούτε ο κωδικός ανάκτησης ταιριάζουν.', 'err'); }
   };
 }
 
@@ -245,34 +342,94 @@ function screenRecovery(code, first) {
   };
   $('#cp').onclick = async () => { try { await navigator.clipboard.writeText(code); toast('Αντιγράφηκε. Επικολλήστε τον κάπου ασφαλές.'); } catch { toast('Δεν έγινε αντιγραφή· γράψτε τον με το χέρι.', 'warn'); } };
   $('#ok').onchange = e => { $('#go').disabled = !e.target.checked; };
-  $('#go').onclick = () => { if (first) render(); else { UI.view = 'settings'; render(); } };
+  $('#go').onclick = () => { if (first) opened(); else { UI.view = 'settings'; render(); } };
 }
 
 /* ================= σκελετός ================= */
-const TABS = { today: 'Σήμερα', coffee: '☕ Coffee corner', roll: 'Απουσίες', tests: 'Διαγωνίσματα', grades: 'Βαθμοί', classes: 'Τμήματα & μαθήματα', leaves: 'Άδειες', settings: 'Ρυθμίσεις' };
+/* Μενού: στο κινητό κάτω μπάρα με τα 4 της τάξης + «Άλλα»· στον υπολογιστή μία γραμμή πάνω.
+ * Τα δύο «Διαγωνίσματα» (ημερολόγιο σχολείου και οι βαθμοί τους) είναι ένα κουμπί με δύο υπο-καρτέλες. */
+const TABS = { today: 'Σήμερα', roll: 'Απουσίες', grades: 'Βαθμοί', excal: 'Διαγωνίσματα', tt: 'Ωρολόγιο', syl: 'Ύλη', hl: 'Υπόλοιπο ωρών', coffee: 'Coffee corner', leaves: 'Άδειες', classes: 'Τμήματα & μαθήματα', portal: 'Πύλη', settings: 'Ρυθμίσεις' };
+const BNAV = [['today', '🏠', 'Σήμερα'], ['roll', '✅', 'Απουσίες'], ['grades', '⭐', 'Βαθμοί'], ['excal', '📅', 'Διαγωνίσματα'], ['more', '☰', 'Άλλα']];
+const MORE = [['tt', '🗓', 'Ωρολόγιο', 'Το πρόγραμμά σας, τμήματα, συνάδελφοι'], ['syl', '📖', 'Διδαχθείσα ύλη', 'Τι διδάχτηκε σε κάθε τμήμα'], ['hl', '⏳', 'Υπόλοιπο ωρών', 'Πόσες ώρες μένουν σε κάθε μάθημα'], ['coffee', '☕', 'Coffee corner', 'Θέματα και καφές με τους συναδέλφους'], ['leaves', '📝', 'Άδειες', 'Αιτήσεις και αποφάσεις'],
+  ['classes', '👥', 'Τμήματα & μαθήματα', 'Μαθητές, μαθήματα, εισαγωγή από myschool'], ['portal', '🏫', 'Σελίδες Πύλης', 'Ρυθμίσεις ύλης, εκδρομές, λογαριασμός'],
+  ['settings', '⚙️', 'Ρυθμίσεις', 'Σύνδεση, συγχρονισμός, κωδικός ανάκτησης']];
+const isPsych = () => !!S?.portal?.user?.psych;
+const PSY_TABS = { today: 'Σήμερα', meet: 'Συναντήσεις', classes: 'Μαθητές', settings: 'Ρυθμίσεις' };
+const PSY_BNAV = [['today', '🏠', 'Σήμερα'], ['meet', '🗓', 'Συναντήσεις'], ['classes', '👥', 'Μαθητές'], ['settings', '⚙️', 'Ρυθμίσεις']];
+const TITLES = { ...TABS, meet: 'Συναντήσεις μαθητών', tests: 'Διαγωνίσματα', tt: 'Ωρολόγιο', syl: 'Διδαχθείσα ύλη', hl: 'Υπόλοιπο ωρών', coffee: 'Coffee corner', portal: 'Πύλη', more: 'Περισσότερα' };
+const groupTop = v => v === 'tests' ? 'excal' : v;                                          // καρτέλα πάνω (υπολογιστής)
+const groupBottom = v => v === 'tests' ? 'excal' : MORE.some(([k]) => k === v) ? 'more' : v;   // κουμπί κάτω (κινητό)
+
+function go(v) {
+  if (UI.view === 'coffee' && v !== 'coffee') cupsStop();
+  UI.view = v; UI.cfTopic = null; UI.back = null; UI.sub = null; UI.testId = null; UI.lessonId = null; UI.sylTr = null; UI.sylKey = null; UI.sylDate = null;
+  render(); window.scrollTo(0, 0);
+}
 
 function render() {
   stopCamera(); stopScan();
-  if (!store.isOpen() || !S) return store.exists().then(x => x ? screenUnlock() : screenSetup());
+  if (!store.isOpen() || !S) return screenLogin();
+  const top = groupTop(UI.view), bot = groupBottom(UI.view);
+  const tabs = isPsych() ? PSY_TABS : TABS, bnav = isPsych() ? PSY_BNAV : BNAV;
+  const on = (a, b) => a === b ? 'class="on" aria-current="page"' : '';
   $('#app').innerHTML = `
     <header class="top">
-      <div class="brand"><b>Πύλη Εκπαιδευτικών</b><small>2ο ΕΠΑΛ Κομοτηνής</small></div><span class="muted small ell who">${h(S.teacher.name)}</span>
+      <div class="brand"><b>${h(TITLES[UI.view] || 'Πύλη Εκπαιδευτικών')}</b><small>Πύλη Εκπαιδευτικών · 2ο ΕΠΑΛ Κομοτηνής</small></div><span class="muted small ell who">${h(S.teacher.name)}</span>
       <button id="cloud" class="ghost" hidden></button>
-      <button id="lock" class="ghost" title="Κλείδωμα" aria-label="Κλείδωμα">🔒</button>
+      <button id="lock" class="ghost" title="Κλείδωμα" aria-label="Κλείδωμα">${ic('lock')}</button>
     </header>
-    <nav class="tabs">${Object.entries(TABS).map(([k, l]) => `<button data-v="${k}" class="${k === UI.view ? 'on' : ''}">${l}</button>`).join('')}</nav>
+    <nav class="tabs">${Object.entries(tabs).map(([k, l]) => `<button data-v="${k}" ${on(k, top)}>${ic(k)}${l}</button>`).join('')}</nav>
+    ${top === 'excal' ? `<div class="subnav"><span class="seg"><button data-v="excal" ${on('excal', UI.view)}>${ic('excal')}Ημερολόγιο</button><button data-v="tests" ${on('tests', UI.view)}>${ic('tests')}Οι βαθμοί</button></span></div>` : ''}
     <main id="main"></main>
+    <nav class="bnav" aria-label="Μενού">${bnav.map(([k, i, l]) => `<button data-v="${k}" ${on(k, bot)}><span class="i">${ic(k)}</span>${l}</button>`).join('')}</nav>
     <div id="print" aria-hidden="true"></div>`;
   $('#lock').onclick = lock;
   $('#cloud').onclick = () => syncNow();
   cloudBadge();
-  $$('.tabs button').forEach(b => b.onclick = () => { if (UI.view === 'coffee' && b.dataset.v !== 'coffee') cupsStop(); UI.view = b.dataset.v; UI.cfTopic = null; UI.back = null; UI.sub = null; UI.testId = null; UI.lessonId = null; render(); });
-  ({ today: () => viewToday({ S, persist, UI, openRoll, goSettings: () => { UI.view = 'settings'; render(); } }), coffee: () => viewCoffee({ S, persist, UI, goSettings: () => { UI.view = 'settings'; render(); } }), roll: viewRoll, tests: viewTests, grades: viewGrades, classes: viewClasses, leaves: () => viewLeaves({ S, persist }), settings: viewSettings })[UI.view]();
+  $$('.tabs button, .bnav button, .subnav button').forEach(b => b.onclick = () => go(b.dataset.v));
+  const gs = () => go('settings');
+  ({ today: () => viewToday({ S, persist, UI, openRoll, goSettings: gs, openMeet: () => go('meet'), openSyl: (k, d) => { Object.assign(UI, { view: 'syl', sylKey: k, sylTr: null, sylDate: d, back: 'today' }); render(); window.scrollTo(0, 0); } }),
+     hl: () => viewHl({ S, persist, UI, goSettings: gs }), tt: () => viewTt({ S, persist, UI, goSettings: gs }),
+     syl: () => viewSyl({ S, persist, UI, goSettings: gs, back: () => go(UI.back || 'more') }), coffee: () => viewCoffee({ S, persist, UI, goSettings: gs }), excal: () => viewExams({ S, persist, UI, goSettings: gs }),
+     roll: viewRoll, tests: viewTests, grades: viewGrades, classes: () => { viewClasses(); if (isPsych() && !UI.sub) $$('#main > .card')[1]?.remove(); }, leaves: () => viewLeaves({ S, persist }), portal: viewPortal, settings: viewSettings, more: viewMore, meet: viewMeet })[UI.view]();
+}
+
+function viewMore() {
+  $('#main').innerHTML = `<div class="card more-list">${MORE.map(([k, i, l, d]) => `<button class="more-i" data-v="${k}"><span class="i">${ic(k)}</span><span class="grow"><b>${l}</b><small class="muted">${d}</small></span><span class="muted" aria-hidden="true">›</span></button>`).join('')}</div>`;
+  $$('.more-i').forEach(b => b.onclick = () => go(b.dataset.v));
+}
+
+/* ================= σελίδες της Πύλης, χωρίς δεύτερη σύνδεση (sso.php) ================= */
+const WEB_PAGES = [['my', 'Οι ώρες μου', 'Οι δηλώσεις ωρών σας'], ['syllabus', 'Διδαχθείσα ύλη', 'Βιβλία, ύλη Υπουργείου, νέα παρακολούθηση'],
+  ['trips', 'Εκδρομές & δράσεις', ''], ['absences', 'Απουσίες τμήματος', 'Υπεύθυνοι τμήματος · εξαιρέσεις'],
+  ['account', 'Ο λογαριασμός μου', 'Αλλαγή κωδικού'], ['guide', 'Οδηγός χρήσης', '']];
+function viewPortal() {
+  const P = portalOf(S);
+  if (!P.token) {
+    $('#main').innerHTML = '<div class="card"><h2>🏫 Πύλη</h2><p>Χρειάζεται σύνδεση με την Πύλη.</p><p><button class="primary" id="goConn">Σύνδεση</button></p></div>';
+    $('#goConn').onclick = () => { UI.view = 'settings'; render(); }; return;
+  }
+  const list = P.user?.direction ? [['home', 'Όλη η Πύλη', 'Για τη Διεύθυνση: αναθέσεις, αλλαγές ημέρας, άδειες…'], ...WEB_PAGES]
+    : P.user?.role === 'registrar' ? [['assign', 'Αναθέσεις', 'Καταχωρητής: αλλαγές αναθέσεων'], ...WEB_PAGES] : WEB_PAGES;
+  $('#main').innerHTML = `<div class="card"><h2>🏫 Πύλη</h2>
+    <p class="small muted">Σελίδες της Πύλης· ανοίγουν σε νέο παράθυρο χωρίς δεύτερη σύνδεση.</p>
+    <div class="tiles">${list.map(([k, l, d]) => `<button class="tile webp" data-p="${k}"><b>${h(l)}</b>${d ? `<span class="small muted">${h(d)}</span>` : ''}</button>`).join('')}</div>
+    <p class="muted small">Αν αλλάξετε τον κωδικό σας («Ο λογαριασμός μου»), την επόμενη φορά η εφαρμογή θα ζητήσει μία φορά και τον προηγούμενο.</p></div>`;
+  $$('.webp').forEach(b => b.onclick = () => openWeb(b.dataset.p));
+}
+async function openWeb(page) {
+  const w = window.open('', '_blank');      // ανοίγει αμέσως (με το πάτημα), για να μην μπλοκαριστεί
+  try {
+    const r = await portalApi(S, 'web_link', { method: 'POST', body: { page } });
+    if (w) w.location.href = PORTAL + r.url; else location.href = PORTAL + r.url;
+  } catch (e) { if (w) w.close(); toast(e.message, 'err'); }
 }
 
 async function lock() {
   if (cloudOn(S) && cloudPending()) { try { await syncNow(); } catch { /* θα γίνει στο επόμενο άνοιγμα */ } }
-  store.lock(); S = null; render();
+  store.lock(); S = null; PW_HINT = null;
+  if (updateReady) return updateReady();   // νέα έκδοση: φορτώνεται τώρα που κλείδωσε
+  render();
 }
 
 // ένδειξη συγχρονισμού στην κεφαλίδα
@@ -290,6 +447,12 @@ initCloud({
   getS: () => S, setS: x => { S = x; }, save: () => store.save(S), migrate,
   onChange: dataChanged => {
     cloudBadge();
+    // δύο συσκευές στήθηκαν χωριστά: αφού πλέον ανοίγουν και οι δύο με τον κωδικό της Πύλης, ενώνονται αυτόματα
+    if (cloudStatus.mismatch && PW_HINT && !autoJoinTried && store.isOpen()) {
+      autoJoinTried = true;
+      joinOther(PW_HINT).then(() => { toast('Οι συσκευές σας ενώθηκαν: τα δεδομένα τους συνδυάστηκαν.'); render(); syncNow(); })
+        .catch(() => { if (UI.view === 'settings') fillCloudBox(); });
+    }
     if (UI.view === 'settings' && !dataChanged && $('#cloudBox')) fillCloudBox();
     if (!dataChanged) return;
     const a = document.activeElement;
@@ -300,6 +463,8 @@ initCloud({
 
 // μετά το ξεκλείδωμα: αρχική οθόνη και σιωπηλή ενημέρωση από την Πύλη
 function opened() {
+  { const P0 = portalOf(S); if (P0.cloud === undefined && P0.token) P0.cloud = true; }
+  rememberWho();
   schedule(300);
   store.recInfo().then(r => { if (!r && store.isOpen()) toast('Δεν έχετε κωδικό ανάκτησης — δημιουργήστε τον στις Ρυθμίσεις.', 'warn'); });
   UI.view = connected(S) || S.portal?.data ? 'today' : S.courses.length ? 'roll' : 'classes';
@@ -307,13 +472,14 @@ function opened() {
   const fromPush = location.hash === '#refresh';   // άνοιγμα από ειδοποίηση: φέρε αμέσως τα νέα στοιχεία
   if (fromPush) history.replaceState(null, '', location.pathname + location.search);
   (fromPush && connected(S) ? portalSync(S, persist).then(() => true).catch(() => false) : autoSync(S, persist))
-    .then(ch => { if (ch && UI.view === 'today' && store.isOpen()) render(); });
+    .then(async ch => { if (store.isOpen() && await applyExc().catch(() => false) && UI.view === 'roll') render(); if (ch && UI.view === 'today' && store.isOpen()) render(); });
   pushRefresh(S);
+  if (connected(S)) { loadSyl(S, persist).catch(() => {}); loadHl(S, persist).catch(() => {}); loadTt(S, persist).catch(() => {}); }   // για το κουμπί «📖» κάθε ώρας στο «Σήμερα»
 }
 // ειδοποίηση πατήθηκε ενώ η εφαρμογή ήταν ανοιχτή
 navigator.serviceWorker?.addEventListener('message', ev => {
   if (ev.data !== 'pyli-refresh' || !store.isOpen() || !S || !connected(S)) return;
-  portalSync(S, persist).then(() => { UI.view = 'today'; render(); }).catch(() => {});
+  portalSync(S, persist).then(() => applyExc().catch(() => {})).then(() => { UI.view = 'today'; render(); }).catch(() => {});
 });
 // από το «Σήμερα»: απουσίες της συγκεκριμένης ώρας
 function openRoll(courseId, date, hour) {
@@ -331,12 +497,79 @@ function coursePicker() {
     return null;
   }
   if (!course(UI.courseId)) UI.courseId = S.courses[0].id;
-  return `<div class="chips" role="tablist">${S.courses.map(c => `
+  // υπολογιστής: κουμπιά· κινητό: λίστα επιλογής (5/12/2026)
+  return `<label class="cp-sel"><span class="muted small">Μάθημα</span><select id="cpSel">${S.courses.map(c => `
+      <option value="${c.id}" ${c.id === UI.courseId ? 'selected' : ''}>${h(c.title)} · ${h(c.secs.map(id => sec(id)?.name).join(', '))}</option>`).join('')}</select></label>
+    <div class="chips cp-chips" role="tablist">${S.courses.map(c => `
     <button class="chip ${c.id === UI.courseId ? 'on' : ''}" data-course="${c.id}" title="${h(courseLabel(c))}">
       ${h(c.title)} <span class="muted">${h(c.secs.map(id => sec(id)?.name).join(', '))}</span></button>`).join('')}</div>`;
 }
 function bindCoursePicker() {
-  $$('[data-course]').forEach(b => b.onclick = () => { UI.courseId = b.dataset.course; UI.testId = null; UI.lessonId = null; UI.tmpSecs = null; UI.tmpAbs = null; UI.tmpRem = null; render(); });
+  const pickC = id => { UI.courseId = id; UI.testId = null; UI.lessonId = null; UI.tmpSecs = null; UI.tmpAbs = null; UI.tmpRem = null; render(); };
+  $$('[data-course]').forEach(b => b.onclick = () => pickC(b.dataset.course));
+  if ($('#cpSel')) $('#cpSel').onchange = e => pickC(e.target.value);
+}
+
+/* ================= Συναντήσεις μαθητών (ψυχολόγος) ================= */
+// Τα ονόματα μένουν μόνο στη συσκευή (S.meets)· στην Πύλη πηγαίνει μόνο το κλειδί του μαθητή, η ημερομηνία και οι ώρες.
+// Οι συνάδελφοι της ώρας βλέπουν μόνο «Συνάντηση στη Διεύθυνση».
+let SECTIONS = null;
+async function viewMeet() {
+  S.meets ||= [];
+  const t = today(), H = [1, 2, 3, 4, 5, 6, 7];
+  $('#main').innerHTML = `<div class="card"><h2>Νέα συνάντηση</h2>
+    <form id="mF">
+      <div class="row"><label>Ημερομηνία <input type="date" name="d" value="${UI.meetD || t}" min="${t}" required></label>
+        <label>Από <select name="hf">${H.map(x => `<option value="${x}">${x}η ώρα</option>`).join('')}</select></label>
+        <label>Έως <select name="ht">${H.map(x => `<option value="${x}">${x}η ώρα</option>`).join('')}</select></label></div>
+      ${S.students.length ? `<div class="row"><label>Τμήμα <select name="secId">${S.sections.map(s => `<option value="${s.id}" ${s.id === UI.meetSec ? 'selected' : ''}>${h(s.name)}</option>`).join('')}</select></label>
+        <label>Μαθητής <select name="am" required></select></label></div>`
+      : `<div class="row"><label>Τμήμα <input name="sec" list="mSecs" autocomplete="off" placeholder="π.χ. Α2"></label>
+        <label>Επώνυμο <input name="sn" required autocomplete="off"></label><label>Όνομα <input name="fn" required autocomplete="off"></label></div>
+      <p class="small">Για να διαλέγετε τους μαθητές από λίστα, περάστε τα τμήματα από το myschool στο «Μαθητές». Αλλιώς γράψτε το ονοματεπώνυμο όπως στο myschool.</p>`}
+      <p class="muted small"> Οι συνάδελφοι της ώρας βλέπουν μόνο «Συνάντηση στη Διεύθυνση» και ο μαθητής σημειώνεται απών με δικαιολογημένη απουσία. Το όνομα μένει μόνο στις συσκευές σας· στην Πύλη πηγαίνει κωδικοποιημένο.</p>
+      <p><button class="primary">Δήλωση</button></p></form><datalist id="mSecs"></datalist></div>
+    <div class="card"><h2>Οι συναντήσεις μου</h2><div id="mList" class="muted">Φόρτωση…</div></div>`;
+  const F = $('#mF'), E = F.elements;
+  E.hf.onchange = () => { if (Number(E.ht.value) < Number(E.hf.value)) E.ht.value = E.hf.value; };
+  if (E.secId) {
+    const fillSt = () => { E.am.innerHTML = studentsOfSecs([E.secId.value]).map(s => `<option value="${h(s.am)}">${h(fullName(s))}</option>`).join(''); };
+    E.secId.onchange = () => { UI.meetSec = E.secId.value; fillSt(); };
+    fillSt();
+  }
+  F.onsubmit = async e => {
+    e.preventDefault();
+    const d = E.d.value, f = Number(E.hf.value), to = Math.max(f, Number(E.ht.value));
+    const st = E.am ? S.students.find(s => s.am === E.am.value) : null;
+    if (E.am && !st) return toast('Διαλέξτε μαθητή.', 'err');
+    const sn = upper(st ? st.surname : E.sn.value), fn = upper(st ? st.first : E.fn.value), secN = st ? (sec(E.secId.value)?.name || '') : E.sec.value.trim();
+    if (!d || !sn || !fn) return;
+    try {
+      const k = await stKey(sn, fn);
+      const r = await portalApi(S, 'meet_put', { method: 'POST', body: { d, h_from: f, h_to: to, k } });
+      S.meets.push({ id: r.id, d, f, t: to, sec: secN, sn, fn, k });
+      UI.meetD = d; await persist(); toast('Η συνάντηση δηλώθηκε.'); viewMeet();
+    } catch (err) { toast(err.message, 'err'); }
+  };
+  const fillSecs = () => { const dl = $('#mSecs'); if (dl && SECTIONS) dl.innerHTML = SECTIONS.map(s => `<option value="${h(s)}">`).join(''); };
+  if (SECTIONS) fillSecs(); else portalApi(S, 'sections').then(r => { SECTIONS = r.sections || []; fillSecs(); }).catch(() => {});
+  let list;
+  try { list = (await portalApi(S, 'meet_list')).meets || []; } catch (e) { if ($('#mList')) $('#mList').textContent = e.message; return; }
+  if (UI.view !== 'meet' || !$('#mList')) return;
+  const ids = new Set(list.map(m => m.id));
+  if (S.meets.some(m => !ids.has(m.id))) { S.meets = S.meets.filter(m => ids.has(m.id)); await persist(); }
+  const byId = new Map(S.meets.map(m => [m.id, m]));
+  $('#mList').classList.remove('muted');
+  $('#mList').innerHTML = list.length ? `<table class="grid"><thead><tr><th>Ημερομηνία</th><th>Ώρες</th><th>Μαθητής</th><th></th></tr></thead><tbody>${list.map(m => {
+      const L = byId.get(m.id);
+      return `<tr><td>${dayName(m.d).slice(0, 3)} ${fmtDate(m.d)}</td><td>${m.h_from === m.h_to ? m.h_from + 'η' : m.h_from + 'η–' + m.h_to + 'η'}</td>
+        <td>${L ? h(L.sn + ' ' + L.fn) + (L.sec ? ` <span class="muted small">${h(L.sec)}</span>` : '') : '<span class="muted small">(δηλώθηκε από άλλη συσκευή)</span>'}</td>
+        <td><button class="link mDel" data-id="${m.id}">Διαγραφή</button></td></tr>`; }).join('')}</tbody></table>` : '<p class="muted">Καμία συνάντηση.</p>';
+  $$('.mDel').forEach(b => b.onclick = async () => {
+    if (!confirm('Διαγραφή της συνάντησης;')) return;
+    try { await portalApi(S, 'meet_del', { method: 'POST', body: { id: Number(b.dataset.id) } }); S.meets = S.meets.filter(m => m.id !== Number(b.dataset.id)); await persist(); viewMeet(); }
+    catch (e) { toast(e.message, 'err'); }
+  });
 }
 
 /* ================= Απουσίες ================= */
@@ -351,6 +584,7 @@ function viewRoll() {
   const absent = new Set(edit?.absent || UI.tmpAbs || []);
   const removed = new Set(edit?.removed || UI.tmpRem || []);   // ωριαία απομάκρυνση (μετρά και ως απουσία)
   const recent = S.lessons.filter(l => l.courseId === c.id).sort((a, b) => (b.date + b.hour).localeCompare(a.date + a.hour));
+  const conn = connected(S);
 
   $('#main').innerHTML = `${UI.back ? '<p><button class="link" id="rBack">← Σήμερα</button></p>' : ''}${pick}
     <div class="card">
@@ -362,9 +596,10 @@ function viewRoll() {
       ${c.secs.length > 1 ? `<div class="row small">Τμήματα αυτής της ώρας: ${c.secs.map(id => `
         <label class="inline"><input type="checkbox" class="rSec" value="${id}" ${secsSel.includes(id) ? 'checked' : ''}> ${h(sec(id)?.name)}</label>`).join('')}</div>` : ''}
       <p class="muted small">Πατήστε όσους <b>λείπουν</b> (1 πάτημα = απών, 2 = ωριαία απομάκρυνση, 3 = παρών).</p>
+      ${conn ? '<p class="muted small">Λείπει επειδή είναι με άλλον συνάδελφο (π.χ. γυμναστή); Πατήστε «Είναι με…» δίπλα του: ο/η συνάδελφος το επιβεβαιώνει και η απουσία δικαιολογείται.</p>' : ''}
       <ul class="roll">${list.map((s, i) => `
-        <li><button class="st ${removed.has(s.am) ? 'abs rem' : absent.has(s.am) ? 'abs' : ''}" data-am="${s.am}" aria-pressed="${absent.has(s.am)}">
-          <span class="n">${i + 1}</span><span class="nm">${h(fullName(s))}</span><span class="mk">${removed.has(s.am) ? 'Απομάκρυνση' : absent.has(s.am) ? 'Απών' : ''}</span></button></li>`).join('')}</ul>
+        <li class="${absent.has(s.am) && !removed.has(s.am) ? 'isabs' : ''}"><button class="st ${removed.has(s.am) ? 'abs rem' : absent.has(s.am) ? 'abs' : ''}" data-am="${s.am}" aria-pressed="${absent.has(s.am)}">
+          <span class="n">${i + 1}</span><span class="nm">${h(fullName(s))}</span><span class="mk">${removed.has(s.am) ? 'Απομάκρυνση' : absent.has(s.am) ? 'Απών' : ''}</span></button>${conn ? `<button type="button" class="wbtn" data-am="${s.am}">Είναι με…</button>` : ''}</li>`).join('')}</ul>
       <p class="row"><button class="primary" id="rSave">Αποθήκευση ώρας</button>
         <span class="muted small" id="rCount"></span>
         ${edit ? '<button id="rCancel">Άκυρο</button><button class="danger" id="rDel">Διαγραφή ώρας</button>' : ''}</p>
@@ -373,8 +608,8 @@ function viewRoll() {
       <h2>Ώρες που καταγράψατε <span class="muted small">${recent.length}</span></h2>
       ${recent.length ? `<table class="grid"><thead><tr><th>Ημερομηνία</th><th>Ώρα</th><th>Απόντες</th><th></th></tr></thead><tbody>
         ${recent.slice(0, 40).map(l => `<tr><td>${dayName(l.date).slice(0, 3)} ${fmtDate(l.date)}</td><td>${l.hour ? l.hour + 'η' : '—'}</td>
-          <td class="small">${l.absent.length ? l.absent.map(am => h(S.students.find(s => s.am === am)?.surname || am) + ((l.removed || []).includes(am) ? ' (απομ.)' : '')).join(', ') : '<span class="muted">κανείς</span>'}</td>
-          <td><button class="link" data-edit="${l.id}">Διόρθωση</button></td></tr>`).join('')}
+          <td class="small">${l.absent.length ? l.absent.map(am => h(S.students.find(s => s.am === am)?.surname || am) + ((l.removed || []).includes(am) ? ' (απομ.)' : l.exc?.[am] ? ' (δικ.)' : '')).join(', ') : '<span class="muted">κανείς</span>'}</td>
+          <td class="nowrap"><button class="link" data-edit="${l.id}">Διόρθωση</button>${l.pyli === 'ok' ? '<br><span class="okc small" title="Πέρασε στο απουσιολόγιο της Πύλης">✓ Πύλη</span>' : l.pyli ? `<br><span class="warnc small" title="${h(l.pyli)}">⚠ Πύλη</span>` : ''}</td></tr>`).join('')}
       </tbody></table>` : '<p class="muted">Καμία ακόμα.</p>'}
     </div>
     ${attendanceCard(c)}`;
@@ -382,16 +617,21 @@ function viewRoll() {
   if ($('#rBack')) $('#rBack').onclick = () => { UI.view = UI.back; UI.back = null; UI.lessonId = null; render(); };
   const count = () => { $('#rCount').textContent = `Απόντες: ${$$('.st.abs').length} / ${$$('.st').length}`; };
   count();
+  loadRollEx(c, date, hour, !!edit);
   $$('.st').forEach(b => b.onclick = () => {
     // κύκλος: παρών → απών → ωριαία απομάκρυνση → παρών
     const st = b.classList.contains('rem') ? 0 : b.classList.contains('abs') ? 2 : 1;
     b.classList.toggle('abs', st > 0); b.classList.toggle('rem', st === 2);
     b.setAttribute('aria-pressed', st > 0);
     $('.mk', b).textContent = ['', 'Απών', 'Απομάκρυνση'][st];
+    b.parentElement.classList.toggle('isabs', st === 1);
     count();
   });
-  $('#rDate').onchange = e => { UI.rollDate = e.target.value; };
-  $('#rHour').onchange = e => { UI.rollHour = e.target.value; };
+  $$('.wbtn').forEach(b => b.onclick = () => withFlow(c, b.dataset.am));
+  // νέα ώρα: με αλλαγή ημέρας/ώρας ξαναζωγραφίζεται (για τις εξαιρέσεις της ώρας), κρατώντας όσους σημειώθηκαν
+  const keepTmp = () => { if (!edit) { UI.tmpAbs = $$('.st.abs').map(b => b.dataset.am); UI.tmpRem = $$('.st.rem').map(b => b.dataset.am); } };
+  $('#rDate').onchange = e => { UI.rollDate = e.target.value; if (!edit) { keepTmp(); render(); } };
+  $('#rHour').onchange = e => { UI.rollHour = e.target.value; if (!edit) { keepTmp(); render(); } };
   $$('.rSec').forEach(x => x.onchange = () => {
     const chosen = $$('.rSec').filter(i => i.checked).map(i => i.value);
     if (!chosen.length) { x.checked = true; return; }
@@ -407,20 +647,152 @@ function viewRoll() {
     const secs = $$('.rSec').length ? $$('.rSec').filter(i => i.checked).map(i => i.value) : c.secs;
     const clash = S.lessons.find(l => l.courseId === c.id && l.date === d && hr && String(l.hour) === String(hr) && l.id !== edit?.id);
     if (clash && !confirm(`Υπάρχει ήδη καταγραφή για ${fmtDate(d)}, ${hr}η ώρα. Να αποθηκευτεί κι αυτή;`)) return;
-    if (edit) Object.assign(edit, { date: d, hour: hr ? Number(hr) : null, absent: abs, removed: rem, secs });
-    else S.lessons.push({ id: uid(), courseId: c.id, date: d, hour: hr ? Number(hr) : null, absent: abs, removed: rem, secs });
+    const exKey = d + '|' + hr + '|' + c.id, exSt = EXST[exKey] || {}, exc = {};
+    for (const am of abs) if (!rem.includes(am) && exSt[am]?.st === 'ok') exc[am] = exSt[am].label;
+    for (const [am, e] of Object.entries(exSt)) if (e.mine && !abs.includes(am)) portalApi(S, 'with_del', { method: 'POST', body: { d, hour: Number(hr), k: e.k } }).catch(() => {});
+    delete EXC[exKey];
+    if (edit) Object.assign(edit, { date: d, hour: hr ? Number(hr) : null, absent: abs, removed: rem, secs, exc });
+    else S.lessons.push({ id: uid(), courseId: c.id, date: d, hour: hr ? Number(hr) : null, absent: abs, removed: rem, secs, exc });
     UI.lessonId = null; UI.rollHour = hr ? String(Math.min(7, Number(hr) + 1)) : ''; UI.rollDate = d; UI.tmpSecs = null; UI.tmpAbs = null; UI.tmpRem = null;
     if (UI.back) { UI.view = UI.back; UI.back = null; }
     await persist(); toast(`Αποθηκεύτηκε · απόντες: ${abs.length}`); render();
+    rollToPortal(edit || S.lessons[S.lessons.length - 1]);
   };
   $$('[data-edit]').forEach(b => b.onclick = () => { UI.lessonId = b.dataset.edit; render(); window.scrollTo(0, 0); });
   if (edit) {
     $('#rCancel').onclick = () => { UI.lessonId = null; if (UI.back) { UI.view = UI.back; UI.back = null; } render(); };
     $('#rDel').onclick = async () => {
       if (!confirm('Διαγραφή αυτής της ώρας;')) return;
+      rollToPortal(edit, true);
       S.lessons = S.lessons.filter(l => l.id !== edit.id); UI.lessonId = null; await persist(); render();
     };
   }
+}
+
+// «Είναι με…» και «Συνάντηση στη Διεύθυνση» (5/12/2026): ετικέτα δίπλα στο όνομα, από την Πύλη.
+// Η Πύλη δεν έχει μαθητές· ταιριάζει μόνο κλειδιά (stKey) που υπολογίζονται εδώ από τα ονόματα της συσκευής.
+const EXC = {}, EXST = {};
+async function loadRollEx(c, date, hour, isEdit, force) {
+  if (!hour || !date || !connected(S)) return;
+  const key = date + '|' + hour + '|' + c.id;
+  let ex = force ? null : EXC[key];
+  if (!ex) {
+    try { ex = (await portalApi(S, 'roll_ex', { method: 'POST', body: { d: date, hour: Number(hour) } })).ex || []; }
+    catch { return; }
+    EXC[key] = ex;
+  }
+  if (UI.view !== 'roll' || UI.courseId !== c.id || $('#rDate')?.value !== date || String($('#rHour')?.value) !== String(hour)) return;
+  const btns = $$('.st');
+  const keys = await Promise.all(btns.map(b => { const s = S.students.find(x => x.am === b.dataset.am); return s ? stKey(s.surname, s.first) : null; }));
+  const st = EXST[key] = {};
+  let n = 0;
+  for (const e of ex) {
+    const i = keys.indexOf(e.k);
+    if (i < 0) continue;
+    const b = btns[i], am = b.dataset.am;
+    st[am] = { k: e.k, label: e.label, st: e.st, mine: !!e.mine };
+    $('.exl', b)?.remove();
+    const t = document.createElement('small'); t.className = 'exl' + (e.st === 'ok' ? ' ok' : e.st === 'no' ? ' no' : '');
+    t.textContent = e.label;
+    $('.nm', b).appendChild(t);
+    if (e.st === 'no') continue;
+    n++;
+    if (!isEdit && !b.classList.contains('abs')) { b.classList.add('abs'); b.setAttribute('aria-pressed', 'true'); $('.mk', b).textContent = 'Απών'; b.parentElement.classList.add('isabs'); }
+  }
+  const rc = $('#rCount'); if (rc) rc.textContent = `Απόντες: ${$$('.st.abs').length} / ${$$('.st').length}`;
+  $('#rExNote')?.remove();
+  if (n) {
+    const p = document.createElement('p'); p.id = 'rExNote'; p.className = 'small exn';
+    p.textContent = (n === 1 ? '1 μαθητής είναι' : n + ' μαθητές είναι') + ' με άλλον συνάδελφο ή σε συνάντηση στη Διεύθυνση: σημειώνονται απόντες και η απουσία δικαιολογείται όταν επιβεβαιωθεί.';
+    $('ul.roll').before(p);
+  }
+}
+// η ώρα της Πύλης που αντιστοιχεί σε μάθημα της συσκευής
+function portalHour(c, date, hour) {
+  const day = portalOf(S).data?.days?.find(x => x.d === date);
+  return day?.hours?.find(x => String(x.hour) === String(hour) && matchCourse(S, x)?.id === c.id) || null;
+}
+let PEOPLE = null;
+async function withFlow(c, am) {
+  const date = $('#rDate')?.value, hour = $('#rHour')?.value;
+  const st = S.students.find(x => x.am === am);
+  if (!st) return;
+  if (!date || !hour) return toast('Διαλέξτε πρώτα ημερομηνία και ώρα.', 'err');
+  if (date > today()) return toast('Η ώρα δεν έχει γίνει ακόμα.', 'err');
+  try { PEOPLE ||= (await portalApi(S, 'people')).people || []; } catch (e) { return toast(e.message, 'err'); }
+  const dlg = document.createElement('dialog'); dlg.className = 'pick wdlg';
+  dlg.innerHTML = `<form method="dialog">
+    <h3>${h(fullName(st))} · είναι με…</h3>
+    <p class="small muted">Ο/Η συνάδελφος παίρνει ειδοποίηση για να το επιβεβαιώσει. Μέχρι τότε η απουσία μένει αδικαιολόγητη.</p>
+    <input type="search" id="wq" placeholder="Αναζήτηση συναδέλφου…" autocomplete="off">
+    <select id="wsel" size="7">${PEOPLE.map(p => `<option value="${p.id}">${h(p.name)}</option>`).join('')}</select>
+    <p class="row"><button value="ok" class="primary">Αποστολή</button><button value="cancel" formnovalidate>Άκυρο</button></p></form>`;
+  document.body.appendChild(dlg);
+  const q = $('#wq', dlg), sel = $('#wsel', dlg);
+  q.oninput = () => {
+    const v = upper(q.value);
+    [...sel.options].forEach(o => { o.hidden = !!v && !upper(o.text).includes(v); });
+    const f = [...sel.options].find(o => !o.hidden); if (f) sel.value = f.value;
+  };
+  dlg.addEventListener('close', async () => {
+    const to = Number(sel.value), ok = dlg.returnValue === 'ok';
+    dlg.remove();
+    if (!ok) return;
+    if (!to) return toast('Διαλέξτε συνάδελφο.', 'err');
+    const hr = portalHour(c, date, hour);
+    try {
+      await portalApi(S, 'with_put', { method: 'POST', body: { d: date, hour: Number(hour), k: await stKey(st.surname, st.first), nm: nmShort(st),
+        secs: hr?.secs || c.secs.map(id => sec(id)?.name).join(', '), subject: hr?.subject || c.title, to } });
+      toast(`Στάλθηκε στον/στην ${PEOPLE.find(p => p.id === to)?.name || 'συνάδελφο'} για επιβεβαίωση.`);
+      const b = $$('.st').find(x => x.dataset.am === am);
+      if (b && !b.classList.contains('abs')) b.click();
+      loadRollEx(c, date, hour, true, true);
+    } catch (e) { toast(e.message, 'err'); }
+  });
+  dlg.showModal(); q.focus();
+}
+// Δικαιολογήσεις που ήρθαν από την Πύλη αφού καταγράφηκε η ώρα (επιβεβαίωση συναδέλφου, συνάντηση στη Διεύθυνση)
+async function applyExc() {
+  const D = S && portalOf(S).data;
+  if (!D) return false;
+  const src = new Map();
+  for (const w of D.withMine || []) src.set(w.d + '|' + w.hour + '|' + w.k, w.st === 'ok' ? w.label : null);
+  for (const m of D.meets || []) src.set(m.d + '|' + m.hour + '|' + m.k, m.label);
+  if (!src.size) return false;
+  const from = new Date(Date.now() - 30 * 864e5).toLocaleDateString('sv-SE');
+  let ch = false;
+  for (const l of S.lessons) {
+    if (!l.hour || l.date < from) continue;
+    for (const am of l.absent) {
+      if ((l.removed || []).includes(am)) continue;
+      const s = S.students.find(x => x.am === am);
+      if (!s) continue;
+      const k = l.date + '|' + l.hour + '|' + await stKey(s.surname, s.first);
+      if (!src.has(k)) continue;
+      const lab = src.get(k);
+      if (lab && l.exc?.[am] !== lab) { (l.exc ||= {})[am] = lab; ch = true; }
+      else if (!lab && l.exc?.[am]) { delete l.exc[am]; ch = true; }
+    }
+  }
+  if (ch) await persist();
+  return ch;
+}
+
+// Απουσίες ώρας → απουσιολόγιο της Πύλης (ΑΜ απόντων), για να τις ελέγχει ο/η υπεύθυνος τμήματος με το χειρόγραφο
+async function rollToPortal(l, del) {
+  if (!l || !l.hour || !connected(S)) return;
+  const day = portalOf(S).data?.days?.find(x => x.d === l.date);
+  const hr = day?.hours?.find(x => String(x.hour) === String(l.hour) && matchCourse(S, x)?.id === l.courseId);
+  if (!hr) { if (!del) { l.pyli = 'Η ώρα δεν βρέθηκε στο πρόγραμμα της Πύλης· οι απουσίες κρατήθηκαν μόνο εδώ.'; await persist(); } return; }
+  try {
+    const r = await portalApi(S, 'roll_put', { method: 'POST', body: { d: l.date, hour: l.hour, subject: hr.subject, secs: hr.secs,
+      absent: del ? [] : l.absent, removed: del ? [] : (l.removed || []), del: !!del } });
+    if (del) return;
+    l.pyli = 'ok';
+    if (r.unknown) toast(`Πύλη: ${r.unknown} μαθητές δεν βρέθηκαν στο τμήμα (ΑΜ).`, 'warn');
+  } catch (e) { if (del) return; l.pyli = e.message; toast('Πύλη: ' + e.message, 'warn'); }
+  await persist();
+  if (UI.view === 'roll') render();
 }
 
 function attendanceCard(c) {
@@ -519,18 +891,24 @@ function viewTest(c, t, pick) {
 }
 
 /* ================= Βαθμοί τετραμήνου ================= */
+// Καρτέλες βαθμολογίας· false = κλειστή (δεν ανοίγει ακόμη για καταχώριση)
+const GRADE_TABS = [['A', 'Α΄ τετράμηνο', true], ['B', 'Β΄ τετράμηνο', false], ['W', 'Γραπτά', false]];
+const gradeOpen = k => GRADE_TABS.some(([x, , o]) => x === k && o);
+
 function viewGrades() {
   const pick = coursePicker(); if (pick === null) return;
   const c = course(UI.courseId);
-  const p = UI.period || periodOf(today(), S);
+  let p = UI.period || periodOf(today(), S);
+  if (!gradeOpen(p)) p = GRADE_TABS.find(([, , o]) => o)[0];
   const G = ((S.grades[c.id] ||= {})[p] ||= {});
   const list = courseStudents(c);
   $('#main').innerHTML = `${pick}
     <div class="card">
       <div class="row between">
-        <div class="seg">${Object.entries(PERIODS).map(([k, l]) => `<button data-p="${k}" class="${k === p ? 'on' : ''}">${l}</button>`).join('')}</div>
-        <div class="row"><button id="prn">🖨 Κατάσταση βαθμολογίας</button><button class="primary" id="exp">⬇ Αρχείο για myschool</button></div>
+        <div class="seg gtabs">${GRADE_TABS.map(([k, l, o]) => o ? `<button data-p="${k}" class="${k === p ? 'on' : ''}">${l}</button>` : `<button disabled title="Κλειστό" aria-label="${l} (κλειστό)">${ic('lock')}${l}</button>`).join('')}</div>
+        ${connected(S) ? '<button class="primary" id="grSend" title="Αποστολή των βαθμών στον καταχωρητή">📨 Στον καταχωρητή</button>' : '<button class="primary" id="exp">⬇ Αρχείο για myschool</button>'}
       </div>
+      ${sendBoxHtml(S, c, p)}
       <p class="muted small">Προφορικός βαθμός, ακέραιος 0–20. Δίπλα φαίνονται για βοήθεια η παρακολούθηση και ο μέσος όρος των διαγωνισμάτων του τετραμήνου.</p>
       <table class="grid marks"><thead><tr><th>#</th><th>Μαθητής</th><th class="num">Παρακ.</th><th class="num">ΜΟ διαγ.</th><th class="num">Βαθμός</th><th class="hide-s">Ολογράφως</th></tr></thead><tbody>
         ${list.map((s, i) => { const a = attendance(c, s, p);
@@ -541,6 +919,7 @@ function viewGrades() {
           <td class="hide-s small words">${inWords(G[s.am])}</td></tr>`; }).join('')}
       </tbody></table>
       <p id="gSum" class="small"></p>
+      <div class="row between gfoot">${connected(S) ? '<button id="exp">⬇ Αρχείο για myschool</button>' : '<span></span>'}<button id="prn">🖨 Κατάσταση βαθμολογίας</button></div>
     </div>`;
   bindCoursePicker();
   const sum = () => {
@@ -548,6 +927,7 @@ function viewGrades() {
     $('#gSum').innerHTML = done === list.length ? `<span class="okc">✓ Συμπληρώθηκαν όλοι (${done})</span>` : `Συμπληρώθηκαν ${done} από ${list.length}`;
   };
   sum();
+  bindSendBox({ S, persist }, c, p, G, courseLabel(c), render);
   $$('[data-p]').forEach(b => b.onclick = () => { UI.period = b.dataset.p; render(); });
   $$('.mark').forEach(inp => {
     inp.onchange = async () => {
@@ -565,7 +945,18 @@ function viewGrades() {
   $('#exp').onclick = () => { UI.sub = { kind: 'export', courseId: c.id, period: p }; exportFlow(); };
 }
 
-function printStatement(c, p, G, list) {
+async function printStatement(c, p, G, list) {
+  // ψηφιακή υπογραφή της κατάστασης (ίδιο περιεχόμενο με αυτό που στέλνεται στον καταχωρητή)
+  let dsig = '';
+  try {
+    const grades = Object.fromEntries(list.filter(s => Number.isInteger(G[s.am])).map(s => [s.am, G[s.am]]));
+    const doc = await sigSign(S, persist, { v: 1, course: c.title, label: courseLabel(c), period: p, teacher: S.teacher.name, grades });
+    const at = new Date(doc.sig.at);
+    dsig = `<div class="dsig"><div class="dsig-t">✓ Ψηφιακά υπογεγραμμένη</div>
+      <div>από <b>${h(S.teacher.name)}</b> · ${fmtDate(at.toLocaleDateString('sv-SE'))} ${at.toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', hour12: false })}</div>
+      <div>Αποτύπωμα: <b class="mono">${await sigFp(doc)}</b> · Κλειδί: <span class="mono">${doc.sig.kid.slice(0, 12).toUpperCase()}</span> · ${Object.keys(grades).length} βαθμοί</div>
+      <div class="dsig-n">Εσωτερική ψηφιακή υπογραφή της Πύλης Εκπαιδευτικών (ECDSA P-256). Αν αλλάξει οποιοσδήποτε βαθμός, αλλάζει και το αποτύπωμα. Δεν αποτελεί εγκεκριμένη υπογραφή ΑΠΕΔ.</div></div>`;
+  } catch { /* χωρίς υπογραφή (π.χ. πρώτη φορά χωρίς σύνδεση) */ }
   const y = (() => { const [yy, m] = today().split('-').map(Number); const s = m >= 9 ? yy : yy - 1; return `${s}-${s + 1}`; })();
   $('#print').innerHTML = `
     <div class="sheet">
@@ -580,6 +971,7 @@ function printStatement(c, p, G, list) {
           <td class="c">${G[s.am] ?? ''}</td><td>${inWords(G[s.am])}</td></tr>`).join('')}
       </tbody></table>
       <div class="sign"><div>${fmtDate(today())}</div><div>Ο/Η Εκπαιδευτικός</div><div class="line"></div><div>${h(S.teacher.name)}</div></div>
+      ${dsig}
     </div>`;
   window.print();
 }
@@ -624,6 +1016,7 @@ async function exportFlow() {
 /* ================= Τμήματα & μαθήματα ================= */
 function viewClasses() {
   if (UI.sub?.kind === 'import') return viewImport();
+  if (UI.sub?.kind === 'assign') return viewAssign();
   if (UI.sub?.kind === 'section') return viewSection(UI.sub.id);
   const count = id => S.students.filter(s => s.secs.includes(id)).length;
   $('#main').innerHTML = `
@@ -639,6 +1032,8 @@ function viewClasses() {
       ${S.courses.length ? `<ul class="list">${S.courses.map(c => `
         <li><span>${h(c.title)} <span class="muted small">· ${h(c.secs.map(id => sec(id)?.name).join(', '))} · ${courseStudents(c).length} μαθητές</span></span>
           <button class="x" data-delc="${c.id}" title="Διαγραφή μαθήματος" aria-label="Διαγραφή μαθήματος">×</button></li>`).join('')}</ul>` : '<p class="muted">Ορίστε κάθε μάθημα που διδάσκετε και σε ποιο τμήμα.</p>'}
+      ${connected(S) ? '<p class="row"><button class="primary" id="fromAssign">⬇ Μαθήματα από τις αναθέσεις μου</button></p><p class="muted small">Τα μαθήματα και τα τμήματά σας έρχονται από τις αναθέσεις της Πύλης. Ή προσθέστε ένα μόνοι σας:</p>'
+        : '<p class="muted small">Συνδεθείτε με την Πύλη (Ρυθμίσεις) για να δημιουργούνται τα μαθήματα αυτόματα από τις αναθέσεις σας.</p>'}
       ${S.sections.length ? `<form id="nc">
         <label>Μάθημα <input name="title" required placeholder="π.χ. Αρχές Λογιστικής (Θ)"></label>
         <div class="small">Τμήμα/τμήματα: ${S.sections.map(s => `<label class="inline"><input type="checkbox" name="secs" value="${s.id}"> ${h(s.name)}</label>`).join('')}</div>
@@ -654,6 +1049,13 @@ function viewClasses() {
   $('#demo').onclick = async () => {
     if (S.sections.length && !confirm('Θα προστεθούν δοκιμαστικά τμήματα με ψεύτικους μαθητές. Συνέχεια;')) return;
     loadDemo(); await persist(); render();
+  };
+  const fa = $('#fromAssign');
+  if (fa) fa.onclick = async () => {
+    if (!S.sections.length) return toast('Πρώτα περάστε τα τμήματά σας από το myschool (βήμα 1).', 'err');
+    fa.disabled = true;
+    try { const j = await portalApi(S, 'my_assign'); UI.sub = { kind: 'assign', items: j.items || [] }; render(); }
+    catch (e) { fa.disabled = false; toast(e.message, 'err'); }
   };
   const nc = $('#nc');
   if (nc) nc.onsubmit = async e => {
@@ -674,6 +1076,76 @@ function viewClasses() {
     delete S.grades[c.id];
     await persist(); render();
   });
+}
+
+/* ----- μαθήματα από τις αναθέσεις της Πύλης ----- */
+const secKey = s => upper(s).replace(/[^Α-ΩA-Z0-9]/g, '');
+// τμήμα της Πύλης → τμήμα της συσκευής (από το myschool): ίδιο όνομα, αλλιώς ένα μόνο που ταιριάζει στην αρχή, αλλιώς το γονικό
+function guessSection(name, parent) {
+  const n = secKey(name);
+  let s = S.sections.find(x => secKey(x.name) === n);
+  if (s) return s.id;
+  // υποτμήμα ειδικότητας ή ομάδας: «Γ2.ΓΟΔ» → «ΓΟΔ», «Α1.ΠΛ1» → «ΠΛ1» (έτσι τα ονομάζει το myschool)
+  const tail = secKey(String(name).split(/[.]/).slice(1).join(''));
+  if (tail) { s = S.sections.find(x => secKey(x.name) === tail); if (s) return s.id; }
+  const c = S.sections.filter(x => { const m = secKey(x.name); return m.length >= 2 && (n.startsWith(m) || m.startsWith(n)); });
+  if (c.length === 1) return c[0].id;
+  if (parent) { const p = secKey(parent); s = S.sections.find(x => secKey(x.name) === p); if (s) return s.id; }
+  return '';
+}
+function assignGroups(items) {
+  const by = new Map();
+  for (const it of items) {
+    const key = String(it.code).replace(/6$/, '5');   // εργαστήριο …5/…6: ένα μάθημα
+    let g = by.get(key);
+    if (!g) { g = { code: key, title: it.title, lab2: true, secs: [] }; by.set(key, g); }
+    if (it.role !== 'LAB2') { g.lab2 = false; g.title = it.title; }
+    if (!g.secs.some(s => s.name === it.sec)) g.secs.push({ name: it.sec, guess: guessSection(it.sec, it.parent) });
+  }
+  return [...by.values()].map(g => ({ ...g, exists: S.courses.some(c => c.code === g.code || (secKey(c.title) === secKey(g.title))) }));
+}
+function viewAssign() {
+  const G = UI.sub.groups ||= assignGroups(UI.sub.items);
+  const opts = sel => '<option value="">— κανένα —</option>' + S.sections.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${h(x.name)}</option>`).join('');
+  $('#main').innerHTML = `
+    <div class="card">
+      <p><button class="link" id="back">← Τμήματα & μαθήματα</button></p>
+      <h2>Μαθήματα από τις αναθέσεις σας</h2>
+      ${UI.sub.msg ? `<p class="warnc">${h(UI.sub.msg)}</p>` : ''}
+      ${G.length ? `<p class="small">Ελέγξτε σε ποιο τμήμα της συσκευής (από το myschool) αντιστοιχεί κάθε τμήμα της Πύλης και πατήστε «Δημιουργία». Όσα υπάρχουν ήδη δεν είναι τσεκαρισμένα.</p>
+      ${G.map((g, i) => `<div class="card">
+        <label class="inline"><input type="checkbox" class="ag" value="${i}" ${g.exists ? '' : 'checked'}> <b>${h(g.title)}</b></label>
+        <span class="muted small">${h(g.code)}${g.lab2 ? ' · 2ος εκπαιδευτικός εργαστηρίου (βαθμό βάζει ο 1ος)' : ''}${g.exists ? ' · υπάρχει ήδη' : ''}</span>
+        <div class="small">${g.secs.map((s, j) => `<label class="inline">${h(s.name)} → <select data-g="${i}" data-j="${j}">${opts(s.guess)}</select></label>`).join(' ')}</div>
+      </div>`).join('')}
+      <p class="row"><button class="primary" id="ok">Δημιουργία επιλεγμένων</button><button id="cancel">Άκυρο</button></p>`
+      : '<p class="muted">Δεν βρέθηκαν αναθέσεις για εσάς στην Πύλη για το τρέχον σχολικό έτος.</p>'}
+    </div>`;
+  const back = () => { UI.sub = null; render(); };
+  $('#back').onclick = back;
+  const cancel = $('#cancel'); if (cancel) cancel.onclick = back;
+  $$('select[data-g]').forEach(x => x.onchange = () => { G[+x.dataset.g].secs[+x.dataset.j].guess = x.value; });
+  const ok = $('#ok');
+  if (ok) ok.onclick = async () => {
+    const picks = $$('.ag').filter(x => x.checked).map(x => G[+x.value]);
+    if (!picks.length) return toast('Δεν διαλέξατε μάθημα.', 'err');
+    let made = 0; const noSec = [];
+    for (const g of picks) {
+      const secs = [...new Set(g.secs.map(s => s.guess).filter(Boolean))];
+      if (!secs.length) { noSec.push(g.title); continue; }
+      S.courses.push({ id: uid(), title: g.title, secs, col: null, code: g.code });
+      made++;
+    }
+    if (made) await persist();
+    if (noSec.length) {   // μένουμε εδώ: όσα δεν έχουν τμήμα θέλουν επιλογή
+      for (const g of G) if (picks.includes(g) && !noSec.includes(g.title)) g.exists = true;
+      UI.sub.msg = (made ? `Δημιουργήθηκαν ${made} μαθήματα. ` : '') + `Διαλέξτε τμήμα για: ${noSec.join(', ')}.`;
+      render(); return;
+    }
+    UI.sub = null;
+    toast(`Δημιουργήθηκαν ${made} μαθήματα — τα βλέπετε στο «2. Τα μαθήματά μου».`);
+    render();
+  };
 }
 
 function viewImport() {
@@ -786,7 +1258,7 @@ function viewSettings() {
         <label>Ονοματεπώνυμο εκπαιδευτικού <input name="name" value="${h(S.teacher.name)}" required></label>
         <label>Σχολείο <input name="school" value="${h(S.settings.school)}"></label>
         <label>Τέλος Α΄ τετραμήνου (ημέρα/μήνας) <input name="endA" value="${dd}/${mm}" pattern="\\d{1,2}/\\d{1,2}" placeholder="20/1"></label>
-        <label class="inline"><input type="checkbox" name="director" ${S.settings.director ? 'checked' : ''}> Λειτουργία Διεύθυνσης (έκδοση αποφάσεων αδειών)</label>
+        ${isDirection(S) ? '<p class="small">Λειτουργία Διεύθυνσης: <b>ενεργή</b> (Διευθυντής/Υποδιευθυντής στην Πύλη) — έκδοση αποφάσεων αδειών στις «Άδειες».</p>' : ''}
         <button class="primary">Αποθήκευση</button>
       </form>
     </div>
@@ -812,19 +1284,14 @@ function viewSettings() {
       <div id="recBox" class="small">…</div>
     </div>
     <div class="card">
-      <h2>Αλλαγή κωδικού</h2>
-      <p class="muted small">Π.χ. αν αλλάξατε κωδικό στην Πύλη και θέλετε να είναι ίδιος. Ο κωδικός ανάκτησης και το Face ID/δακτυλικό συνεχίζουν να ισχύουν. Τα παλιά αντίγραφα ασφαλείας ανοίγουν με τον κωδικό που είχαν όταν φτιάχτηκαν.</p>
-      <form id="pw">
-        <label>Τρέχων κωδικός <input name="old" type="password" required autocomplete="current-password"></label>
-        <label>Νέος κωδικός (τουλάχιστον 8 χαρακτήρες) <input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
-        <label>Ξανά ο νέος <input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
-        <button class="primary">Αλλαγή κωδικού</button>
-      </form>
+      <h2>Κωδικός</h2>
+      <p class="small">Η εφαρμογή ανοίγει με το <b>όνομα χρήστη και τον κωδικό της Πύλης</b>. Ο κωδικός αλλάζει από την καρτέλα «🏫 Πύλη» → «Ο λογαριασμός μου»· την επόμενη φορά γράψτε τον νέο και, μία φορά, τον προηγούμενο.</p>
     </div>
     <div class="card">
       <h2>Για τον καταχωρητή</h2>
       <p class="small">Ο καταχωρητής ενώνει τα αρχεία βαθμολογίας όλων των καθηγητών μιας τάξης σε ένα, για το myschool: <a href="merge.html">Συγχώνευση βαθμολογιών →</a></p>
     </div>
+    ${regCardHtml(S)}
     <div class="card">
       <h2>Αντίγραφο ασφαλείας / μεταφορά</h2>
       <p class="small">Το αρχείο είναι κρυπτογραφημένο με τον κωδικό σας. Με αυτό μεταφέρετε τα δεδομένα από το κινητό στον υπολογιστή (ή αντίστροφα) και τα προστατεύετε αν χαθεί η συσκευή.</p>
@@ -834,9 +1301,12 @@ function viewSettings() {
     <div class="card">
       <h2>Συσκευή</h2>
       <p class="small">Τμήματα: ${S.sections.length} · Μαθητές: ${S.students.length} · Μαθήματα: ${S.courses.length} · Ώρες: ${S.lessons.length} · Διαγωνίσματα: ${S.tests.length}</p>
+      <p class="muted small" id="appVer"></p>
       <p><button class="danger" id="wipe">Διαγραφή όλων των δεδομένων από τη συσκευή</button></p>
     </div>`;
-  bindSettingsCard(S, persist, toToday => { if (toToday) UI.view = 'today'; render(); });
+  if (window.caches) caches.keys().then(k => { const v = k.filter(x => /^v\d/.test(x)).sort().pop(); if (v && $('#appVer')) $('#appVer').textContent = 'Έκδοση εφαρμογής: ' + v + ' · ενημερώνεται αυτόματα'; }).catch(() => {});
+  bindSettingsCard(S, persist, toToday => { if (toToday) UI.view = 'today'; render(); }, async p => { await store.setPassword(p); wrapsChanged(); });
+  fillRegCard({ S, persist });
   $('#st').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -845,7 +1315,6 @@ function viewSettings() {
     S.teacher.name = String(f.get('name')).trim();
     S.settings.school = String(f.get('school')).trim();
     S.settings.endA = `${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    S.settings.director = f.get('director') === 'on';
     await persist(); toast('Αποθηκεύτηκε.'); render();
   };
   (async () => {
@@ -880,7 +1349,7 @@ function viewSettings() {
       try { const code = await store.recCreate(); wrapsChanged(); screenRecovery(code, false); } catch (err) { toast(err.message, 'err'); }
     };
   })();
-  $('#pw').onsubmit = async e => {
+  if ($('#pw')) $('#pw').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
     if (f.get('p1') !== f.get('p2')) return toast('Οι νέοι κωδικοί δεν ταιριάζουν.', 'err');
@@ -894,11 +1363,15 @@ function viewSettings() {
     for (const l of S.lessons) {
       if (l.date < from || l.date > to) continue;
       // απλές απουσίες και ωριαίες απομακρύνσεις (αιτία 1) σε χωριστές γραμμές
-      for (const am of l.absent) { const k = am + '|' + l.date + '|' + ((l.removed || []).includes(am) ? 1 : ''); agg.set(k, (agg.get(k) || 0) + 1); }
+      for (const am of l.absent) {
+        const rm = (l.removed || []).includes(am), k = am + '|' + l.date + '|' + (rm ? 1 : ''), v = agg.get(k) || { n: 0, j: 0 };
+        v.n++; if (!rm && l.exc?.[am]) v.j++;   // «Είναι με…» επιβεβαιωμένο ή συνάντηση στη Διεύθυνση: δικαιολογημένη
+        agg.set(k, v);
+      }
     }
     if (!agg.size) return toast('Δεν υπάρχουν απουσίες σε αυτό το διάστημα.', 'warn');
-    const rows = [...agg].map(([k, count]) => { const [am, date, cause] = k.split('|'); const st = S.students.find(s => s.am === am) || { surname: '', first: '' };
-      return { am, surname: st.surname, first: st.first, date, count, cause }; })
+    const rows = [...agg].map(([k, v]) => { const [am, date, cause] = k.split('|'); const st = S.students.find(s => s.am === am) || { surname: '', first: '' };
+      return { am, surname: st.surname, first: st.first, date, count: v.n, just: v.j, cause }; })
       .sort((a, b) => a.date.localeCompare(b.date) || (a.surname + a.first).localeCompare(b.surname + b.first, 'el'));
     download(`apousies_${from}_${to}.xls`, buildAbsencesXls(rows));
   };
@@ -920,7 +1393,7 @@ function fillCloudBox() {
   if (!P.cloud) {
     box.innerHTML = `<p>Κινητό και υπολογιστής κρατούν τα ίδια δεδομένα αυτόματα. Τα δεδομένα ανεβαίνουν στην Πύλη <b>κρυπτογραφημένα σε αυτή τη συσκευή</b> με το κλειδί σας· η Πύλη και ο διαχειριστής <b>δεν μπορούν να τα διαβάσουν</b>. Λειτουργεί και ως αυτόματο αντίγραφο ασφαλείας.</p>
       <p><button class="primary" id="cOn">Ενεργοποίηση</button></p>
-      <p class="muted small">Στη δεύτερη συσκευή: ανοίξτε την εφαρμογή και επιλέξτε «Φέρτε τα δεδομένα σας μέσω της Πύλης».</p>`;
+      <p class="muted small">Στη δεύτερη συσκευή: ανοίξτε την εφαρμογή και μπείτε με τα στοιχεία της Πύλης· τα δεδομένα έρχονται μόνα τους.</p>`;
     $('#cOn').onclick = async () => { await cloudEnable(S); toast(cloudStatus.state === 'error' ? cloudStatus.error : 'Ο συγχρονισμός ενεργοποιήθηκε.', cloudStatus.state === 'error' ? 'err' : 'ok'); render(); };
     return;
   }
@@ -967,7 +1440,32 @@ async function restoreFlow(fromSetup) {
   const d = new Date(), md = (d.getMonth() + 1) * 100 + d.getDate();
   if (md >= 1210 || md <= 107) { const x = document.createElement('script'); x.src = 'xmas.js'; x.defer = true; document.head.append(x); }
 }
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+/* Αυτόματη ενημέρωση: έλεγχος για νέα έκδοση όταν ανοίγει ή ξαναεμφανίζεται η εφαρμογή και κάθε 30 λεπτά.
+ * Η νέα έκδοση φορτώνεται αμέσως αν η εφαρμογή είναι κλειδωμένη· αν είναι ανοιχτή, στο επόμενο κλείδωμα ή με το κουμπί «Ενημέρωση». */
+let updateReady = null;
+function showUpdateBar() {
+  if (document.querySelector('.upd')) return;
+  const b = document.createElement('div');
+  b.className = 'upd'; b.setAttribute('role', 'status');
+  b.innerHTML = '<span>Υπάρχει νέα έκδοση της εφαρμογής.</span><button class="primary">Ενημέρωση</button>';
+  b.querySelector('button').onclick = async () => { try { if (cloudOn(S) && cloudPending()) await syncNow(); } catch { /* συνεχίζουμε */ } updateReady?.(); };
+  document.body.append(b);
+}
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;            // πρώτη εγκατάσταση: τίποτα
+    updateReady = () => { if (reloading) return; reloading = true; location.reload(); };
+    if (!store.isOpen()) return updateReady();          // κλειδωμένη: φορτώνει αμέσως τη νέα έκδοση
+    showUpdateBar();
+  });
+}
 let hiddenAt = 0;   // κλείδωμα αν η εφαρμογή μείνει στο παρασκήνιο πάνω από 10 λεπτά
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();

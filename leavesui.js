@@ -2,23 +2,48 @@
 import { $, $$, h, uid, toast, today } from './util.js';
 import * as L from './leaves.js';
 import qrcode from './vendor/qrcode.mjs';
+import { portalApi, connected } from './portal.js';
+import * as BOX from './lvbox.js';
+import * as SIG from './sig.js';
 
 let sub = 'new';          // new | history | profile | dec | decEdit | decSettings
 let editDecId = null;
 let scan = null;
 
 const P = S => (S.leave ||= { profile: {}, requests: [], decisions: [], decSettings: {} });
+// Λειτουργία Διεύθυνσης: μόνο για Διευθυντή/Υποδιευθυντή της Πύλης (ο ρόλος έρχεται με τη σύνδεση στην Πύλη)
+export const isDirection = S => ['director', 'deputy'].includes(String(S.portal?.user?.role || ''));
 const toText = (p, S) => p.toMode === 'sek' ? L.DEFAULTS.toSek : p.toMode === 'other' ? (p.toOther || '') : L.DEFAULTS.toOwn;
 const relLabel = (kind, fem) => kind === 'A' ? (fem ? 'Αναπληρώτρια' : 'Αναπληρωτής') : (fem ? 'Μόνιμη' : 'Μόνιμος');
 
+let CTX = null;          // για την ολοκλήρωση «κλειστού φακέλου» μετά την εκτύπωση απόφασης
+let lastNew = null;      // νέα αίτηση που μόλις αποθηκεύτηκε: προτείνεται αποστολή ή εκτύπωση
+// τα στοιχεία της αίτησης (ίδια με το QR)
+const reqPayload = r => { const s = r.snap; return { surname: s.surname, first: s.first, father: s.father, gender: s.gender, kind: s.kind, klados: s.klados,
+  type: r.type, title: r.title, phrase: r.phrase, from: r.from, to: r.to, days: r.days, submitted: r.submitted, toText: r.toText }; };
+async function sendReq(ctx, r, btn) {
+  if (!confirm(`Αποστολή της αίτησης στη Διεύθυνση;\n${r.title} · ${L.dmy(r.from)}${r.to !== r.from ? ' – ' + L.dmy(r.to) : ''}\n\nΣτέλνεται κρυπτογραφημένη: την ανοίγει μόνο η Διεύθυνση.`)) return;
+  if (btn) btn.disabled = true;
+  try {
+    const box = await BOX.sealBox(ctx.S, await SIG.sign(ctx.S, ctx.persist, reqPayload(r)));
+    const res = await portalApi(ctx.S, 'leave_send', { method: 'POST', body: { box } });
+    r.box = res.id; r.sentAt = today(); lastNew = null;
+    await ctx.persist();
+    toast(res.message || 'Στάλθηκε.');
+  } catch (e) { toast(e.message, 'err'); }
+  viewLeaves(ctx);
+}
+
 export async function viewLeaves(ctx) {
   const { S } = ctx;
+  CTX = ctx;
+  if (isDirection(S) && connected(S)) BOX.ensureDirKey(S, ctx.persist).catch(() => {});
   await L.loadData();
   const lv = P(S);
   stopScan();
   const tabs = { new: 'Νέα αίτηση', history: 'Οι άδειές μου', profile: 'Τα στοιχεία μου' };
-  if (S.settings.director) Object.assign(tabs, { dec: 'Αποφάσεις (Διεύθυνση)' });
-  if (sub === 'decEdit' && !S.settings.director) sub = 'new';
+  if (isDirection(S)) Object.assign(tabs, { dec: 'Αποφάσεις (Διεύθυνση)' });
+  if ((sub === 'dec' || sub === 'decEdit' || sub === 'decSettings') && !isDirection(S)) sub = 'new';
   $('#main').innerHTML = `<div class="seg wrap">${Object.entries(tabs).map(([k, l]) => `<button data-lt="${k}" class="${k === sub || (k === 'dec' && sub.startsWith('dec')) ? 'on' : ''}">${l}</button>`).join('')}</div><div id="lvBody"></div>`;
   $$('[data-lt]').forEach(b => b.onclick = () => { sub = b.dataset.lt; editDecId = null; viewLeaves(ctx); });
   if (!lv.profile.surname && sub === 'new') sub = 'profile';
@@ -88,7 +113,7 @@ function newReq(ctx, lv) {
         <h3>3. Επισυναπτόμενα</h3>
         <div id="lvAtt"></div>
         <label>Άλλα συνημμένα <span class="muted">(ένα σε κάθε γραμμή)</span><textarea name="attOther" rows="2"></textarea></label>
-        <button class="primary">Αποθήκευση και εκτύπωση αίτησης</button>
+        <button class="primary">${connected(ctx.S) ? 'Αποθήκευση αίτησης' : 'Αποθήκευση και εκτύπωση αίτησης'}</button>
       </div>
     </form></div>`;
   $('#toProf').onclick = () => { sub = 'profile'; viewLeaves(ctx); };
@@ -143,6 +168,7 @@ function newReq(ctx, lv) {
       submitted: String(f.get('submitted') || today()), toText: toText(p), own: (p.toMode || 'own') === 'own', snap: { ...p } };
     lv.requests.push(r);
     await ctx.persist();
+    if (r.own && connected(ctx.S)) { lastNew = r.id; sub = 'history'; return viewLeaves(ctx); }   // επιλογή: αποστολή ή εκτύπωση
     await printRequest(r, ctx.S);
     sub = 'history'; viewLeaves(ctx);
   };
@@ -154,15 +180,25 @@ function history(ctx, lv) {
   const y = today().slice(0, 4), tot = {};
   for (const r of rows) if (r.from.startsWith(y) && r.days) tot[r.title] = (tot[r.title] || 0) + r.days;
   $('#lvBody').innerHTML = `<div class="card">
+    ${(() => { const n = lastNew && lv.requests.find(x => x.id === lastNew); return n ? `<div class="card ask"><h2>Η αίτηση αποθηκεύτηκε</h2>
+      <p class="small">${h(n.title)} · ${L.dmy(n.from)}${n.to !== n.from ? ' – ' + L.dmy(n.to) : ''}</p>
+      <p class="row"><button class="primary" data-send="${n.id}">📨 Αποστολή στη Διεύθυνση</button><button data-pr="${n.id}">🖨 Εκτύπωση (με QR)</button></p>
+      <p class="muted small">Η αποστολή γίνεται κρυπτογραφημένη: την ανοίγει μόνο η Διεύθυνση και σβήνεται από την Πύλη μόλις εκδοθεί η απόφαση.</p></div>` : ''; })()}
     <h2>Οι άδειές μου</h2>
     <p class="muted small">Το ιστορικό μένει μόνο σε αυτή τη συσκευή· χρησιμεύει για τα όρια (π.χ. 10 ημέρες κανονικής) και για επανεκτύπωση.</p>
     ${Object.keys(tot).length ? `<div class="tiles">${Object.entries(tot).map(([k, n]) => `<div class="tile"><b>${n}</b><span>${h(k)} (${y})</span></div>`).join('')}</div>` : ''}
     ${rows.length ? `<div class="scrollx"><table class="grid"><thead><tr><th>Από</th><th>Έως</th><th class="num">Ημ.</th><th>Τύπος</th><th>Προς</th><th></th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${L.dmy(r.from)}</td><td>${L.dmy(r.to)}</td><td class="num">${r.days || '—'}</td><td>${h(r.title)}</td>
         <td class="small muted">${h(r.toText.replace(/^τη Διεύθυνση (του |της )?/, ''))}</td>
-        <td class="nowrap"><button class="link" data-pr="${r.id}">🖨 Αίτηση</button> <button class="x" data-del="${r.id}" title="Διαγραφή" aria-label="Διαγραφή">×</button></td></tr>`).join('')}
+        <td class="nowrap">${r.own && r.box ? `<span class="small muted lvst" data-box="${r.box}">📨 εστάλη ${L.dmy(r.sentAt || r.submitted)}</span> ` : r.own && connected(ctx.S) ? `<button class="link" data-send="${r.id}">📨 Στη Διεύθυνση</button> ` : ''}<button class="link" data-pr="${r.id}">🖨 Αίτηση</button> <button class="x" data-del="${r.id}" title="Διαγραφή" aria-label="Διαγραφή">×</button></td></tr>`).join('')}
     </tbody></table></div>` : '<p class="muted">Καμία ακόμα.</p>'}</div>`;
   $$('[data-pr]').forEach(b => b.onclick = () => printRequest(lv.requests.find(r => r.id === b.dataset.pr), ctx.S));
+  $$('[data-send]').forEach(b => b.onclick = () => sendReq(ctx, lv.requests.find(r => r.id === b.dataset.send), b));
+  // κατάσταση των φακέλων που στάλθηκαν (στάλθηκε / εκδόθηκε απόφαση)
+  if ($$('.lvst').length && connected(ctx.S)) portalApi(ctx.S, 'leave_mine').then(j => {
+    const by = Object.fromEntries((j.boxes || []).map(x => [String(x.id), x]));
+    $$('.lvst').forEach(el => { const x = by[el.dataset.box]; if (x?.done) { el.textContent = '✓ εκδόθηκε απόφαση ' + L.dmy(x.done.slice(0, 10)); el.classList.remove('muted'); el.classList.add('okc'); } });
+  }).catch(() => {});
   $$('[data-del]').forEach(b => b.onclick = async () => {
     if (!confirm('Διαγραφή της αίτησης από το ιστορικό;')) return;
     lv.requests = lv.requests.filter(r => r.id !== b.dataset.del); await ctx.persist(); viewLeaves(ctx);
@@ -187,6 +223,18 @@ async function printRequest(r, S) {
       qr = `<div class="qr">${qrSvg(code)}<small>Για τη Διεύθυνση: σάρωση για έκδοση απόφασης</small></div>`;
     } catch { /* χωρίς QR */ }
   }
+  // ψηφιακή υπογραφή της αίτησης (ίδιο περιεχόμενο με αυτό που στέλνεται στη Διεύθυνση → ίδιο αποτύπωμα)
+  let dsig = '';
+  if (r.own && S) {
+    try {
+      const doc = await SIG.sign(S, CTX?.persist || (async () => {}), reqPayload(r));
+      const at = new Date(doc.sig.at);
+      dsig = `<div class="dsig"><div class="dsig-t">✓ Ψηφιακά υπογεγραμμένη</div>
+        <div>από <b>${h(s.surname)} ${h(s.first)}</b> · ${L.dmy(at.toLocaleDateString('sv-SE'))} ${at.toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', hour12: false })}</div>
+        <div>Αποτύπωμα: <b class="mono">${await SIG.fingerprint(doc)}</b> · Κλειδί: <span class="mono">${doc.sig.kid.slice(0, 12).toUpperCase()}</span></div>
+        <div class="dsig-n">Εσωτερική ψηφιακή υπογραφή της Πύλης Εκπαιδευτικών. Αν αλλάξει οτιδήποτε στην αίτηση, αλλάζει και το αποτύπωμα. Δεν αποτελεί εγκεκριμένη υπογραφή ΑΠΕΔ.</div></div>`;
+    } catch { /* χωρίς υπογραφή */ }
+  }
   $('#print').className = 'lvprint';
   $('#print').innerHTML = `<div class="lvpage">
     <div class="top"><div>${h(L.DEFAULTS.school)}</div><div class="proto"><div>Αρ. Πρωτ.: <i></i></div><div>Ημερομηνία: <i></i></div></div></div>
@@ -209,6 +257,7 @@ async function printRequest(r, S) {
       <p class="lines hw">${h(r.body)}</p>
       <div class="sig"><div class="date">${h(L.DEFAULTS.city)}, <span class="hw">${L.dmy(r.submitted)}</span></div>
         <div class="who">${fem ? 'Η Αιτούσα' : 'Ο Αιτών'}</div><div class="line"></div><span class="n hw">${h(s.surname)} ${h(s.first)}</span></div>
+      ${dsig}
     </div></div>
     <div class="bottom">
       <div class="att"><h2>Επισυναπτόμενα δικαιολογητικά</h2>${r.att.length ? `<ul>${r.att.map(a => `<li>${h(a)}</li>`).join('')}</ul>` : '<div>Κανένα</div>'}${qr}</div>
@@ -249,7 +298,7 @@ const nameKey = r => `${L.proper(r.surname)}|${L.proper(r.first)}`.toLocaleUpper
 
 function decList(ctx, lv) {
   const rows = [...lv.decisions].sort((a, b) => (b.dec.date || '').localeCompare(a.dec.date || ''));
-  $('#lvBody').innerHTML = `<div class="card">
+  $('#lvBody').innerHTML = `${connected(ctx.S) ? '<div class="card" id="lvInbox"><h2>📥 Εισερχόμενες αιτήσεις</h2><p class="muted small">Φόρτωση…</p></div>' : ''}<div class="card">
     <h2>Αποφάσεις χορήγησης άδειας</h2>
     <p class="small">Σαρώστε το <b>QR κάτω αριστερά στην τυπωμένη αίτηση</b>: η απόφαση συμπληρώνεται αυτόματα. Δεν περνάει τίποτα από server.</p>
     <p class="row"><button class="primary" id="scan">📷 Σάρωση QR αίτησης</button>
@@ -262,7 +311,26 @@ function decList(ctx, lv) {
         <td class="small">${L.dmy(d.req.from)}${d.req.to !== d.req.from ? ' – ' + L.dmy(d.req.to) : ''}</td>
         <td class="nowrap"><button class="link" data-ed="${d.id}">Άνοιγμα</button> <button class="link" data-pd="${d.id}">🖨</button> <button class="x" data-dd="${d.id}" aria-label="Διαγραφή">×</button></td></tr>`).join('')}
     </tbody></table></div>` : '<p class="muted">Καμία ακόμα.</p>'}</div>`;
-  const open = req => { const d = { id: uid(), req, protocol: '', dec: null }; lv.decisions.push(d); editDecId = d.id; sub = 'decEdit'; viewLeaves(ctx); };
+  // εισερχόμενες αιτήσεις από την εφαρμογή (κλειστοί φάκελοι): ανοίγουν μόνο εδώ, με το κλειδί της Διεύθυνσης
+  if (connected(ctx.S)) (async () => {
+    const box = $('#lvInbox'); if (!box) return;
+    try {
+      await BOX.ensureDirKey(ctx.S, ctx.persist);
+      const j = await portalApi(ctx.S, 'leave_inbox');
+      const items = [];
+      for (const it of j.items || []) { let req = null; try { req = await BOX.openBox(ctx.S, it.box); } catch { /* */ } items.push({ ...it, req, v: req ? await SIG.verify(ctx.S, it.uid, req) : null }); }
+      if (!$('#lvInbox')) return;
+      box.innerHTML = `<h2>📥 Εισερχόμενες αιτήσεις</h2>${items.length ? `<ul class="plain">${items.map(it => { const d = lv.decisions.find(x => x.boxId === it.id);
+        return `<li class="lv-in"><span class="grow"><b>${h(it.req ? it.req.surname + ' ' + it.req.first : it.from)}</b>${it.req ? ` · ${h(it.req.title)} · ${L.dmy(it.req.from)}${it.req.to !== it.req.from ? ' – ' + L.dmy(it.req.to) : ''}` : ''}
+          <br><span class="muted small">στάλθηκε ${L.dmy(it.at.slice(0, 10))} ${it.at.slice(11, 16)}${it.req ? '' : ' · δεν ανοίγει με το κλειδί αυτής της συσκευής'}</span>${it.req ? '<br>' + SIG.sigBadge(it.v) : ''}</span>
+          ${it.req ? (d ? `<button data-ed="${d.id}">Συνέχεια</button>` : `<button class="primary" data-inb="${it.id}">Έκδοση απόφασης</button>`) : ''}</li>`; }).join('')}</ul>
+        <p class="muted small">Μόλις τυπωθεί η απόφαση, η αίτηση σβήνεται από την Πύλη και ο εκπαιδευτικός ειδοποιείται.</p>`
+        : '<p class="muted small">Καμία αίτηση σε αναμονή.</p>'}`;
+      $$('[data-inb]', box).forEach(b => b.onclick = () => { const it = items.find(x => String(x.id) === b.dataset.inb); if (!it?.req) return; if (it.v?.st === 'bad' && !confirm('Η ψηφιακή υπογραφή αυτής της αίτησης ΔΕΝ επαληθεύεται (άλλαξε μετά την αποστολή ή δεν είναι του αποστολέα).\n\nΝα συνεχίσετε παρ’ όλα αυτά;')) return; open(it.req, it.id); });
+      $$('[data-ed]', box).forEach(b => b.onclick = () => { editDecId = b.dataset.ed; sub = 'decEdit'; viewLeaves(ctx); });
+    } catch (e) { box.innerHTML = `<h2>📥 Εισερχόμενες αιτήσεις</h2><p class="warn small">${h(e.message)}</p>`; }
+  })();
+  const open = (req, boxId) => { const d = { id: uid(), req, protocol: '', dec: null, ...(boxId ? { boxId } : {}) }; lv.decisions.push(d); editDecId = d.id; sub = 'decEdit'; viewLeaves(ctx); };
   $('#dset').onclick = () => { sub = 'decSettings'; viewLeaves(ctx); };
   $('#manual').onclick = () => open({ surname: '', first: '', father: '', gender: 'M', kind: 'M', klados: '', type: 'kanoniki_m', title: 'Κανονική άδεια', phrase: '', from: today(), to: today(), days: 1, submitted: today(), toText: L.DEFAULTS.toOwn, manual: true });
   $('#scan').onclick = () => startScan(async text => { try { open(await L.decodeQR(text)); } catch (e) { toast(e.message, 'err'); } });
@@ -393,6 +461,9 @@ function decSettings(ctx, lv) {
 }
 
 function printDecision(d, set) {
+  // αίτηση που ήρθε ως κλειστός φάκελος: με την έκδοση σβήνεται από την Πύλη και ειδοποιείται ο εκπαιδευτικός
+  if (d.boxId && !d.boxDone && CTX && connected(CTX.S)) portalApi(CTX.S, 'leave_done', { method: 'POST', body: { id: d.boxId } })
+    .then(() => { d.boxDone = true; CTX.persist(); }).catch(() => {});
   const dec = d.dec, r = d.req;
   const cons = [...dec.considerations, L.requestLine(r, dec, d.protocol)];
   const city = set.dec_tk.replace(/^\d+\s*,\s*/, '').trim() || 'Κομοτηνή';

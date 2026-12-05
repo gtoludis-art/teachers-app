@@ -28,7 +28,7 @@ button.x { min-height: 32px; padding: 0 .6rem; color: var(--err); border-color: 
 .row input { flex: 1; min-width: 160px; margin: 0; }
 .top { position: sticky; top: 0; z-index: 2; display: flex; gap: .6rem; align-items: center; padding: .6rem 1rem; padding-top: max(.6rem, env(safe-area-inset-top)); background: var(--card); border-bottom: 1px solid var(--line); }
 .top button { margin-left: auto; }
-.tabs { display: flex; gap: .25rem; padding: .5rem 1rem; overflow-x: auto; }
+.tabs { display: flex; flex-wrap: wrap; gap: .25rem; padding: .5rem 1rem; }
 .tabs button { border: 0; background: none; border-radius: 999px; white-space: nowrap; }
 .tabs button.on { background: var(--accent); color: #fff; }
 main { max-width: 900px; margin: 0 auto; padding: .5rem 1rem 3rem; }
@@ -316,3 +316,169 @@ dialog.card { max-width: 32rem; }
 .cf-menu button { min-height: 36px; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 999px; }
 #cupDone { min-height: 32px; padding: .2rem .7rem; margin-top: .3rem; border: 1px solid var(--line); }
 .cf-mycup > div:last-child { flex: 1; }
+
+/* ημερολόγιο διαγωνισμάτων */
+.ex-bar { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; }
+.ex-day { border-top: 1px solid rgba(127,127,127,.2); padding: .4rem 0; }
+.ex-day.tod .ex-dh b { color: #1f5f99; }
+.ex-dh { margin-bottom: .2rem; }
+.ex-i { display: flex; gap: .5rem; align-items: baseline; padding: .2rem 0; }
+.ex-i.mine { background: rgba(242,184,75,.15); border-radius: 6px; padding: .2rem .35rem; }
+.ex-i.past { opacity: .6; }
+.ex-p { min-width: 2.2em; font-weight: 600; }
+.ex-d { min-width: 5.5em; white-space: nowrap; }
+.ex-i .exDel { padding: .1rem .4rem; }
+.ex-m { margin: .8rem 0 .2rem; font-size: 1rem; text-transform: capitalize; }
+.ex-bar label.inline { display: inline-flex; gap: .35rem; align-items: center; }
+.ex-bar input[type=checkbox] { width: auto; margin: 0; }
+#exF .row { align-items: flex-end; }
+/* καρτέλα Πύλη */
+.tile.webp { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: .15rem; }
+.tile.webp b { font-size: 1rem; }
+
+/* μενού: κάτω μπάρα στο κινητό, γραμμή καρτελών στον υπολογιστή */
+.bnav { display: none; }
+.subnav { padding: .5rem 1rem 0; }
+.subnav .seg button { font-size: .9rem; }
+.more-list { padding: .25rem 1rem; }
+.more-i { display: flex; width: 100%; align-items: center; gap: .8rem; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: .85rem .1rem; color: inherit; }
+.more-i:last-child { border-bottom: 0; }
+.more-i .i { font-size: 1.35rem; }
+.more-i small { display: block; font-size: .8rem; }
+@media (max-width: 800px) {
+  .tabs { display: none; }
+  .bnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--card); border-top: 1px solid var(--line); padding: .2rem .2rem max(.3rem, env(safe-area-inset-bottom)); }
+  .bnav button { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: .1rem; font-size: .7rem; padding: .35rem 0; color: var(--muted); border-radius: 10px; min-height: 48px; }
+  .bnav button .i { font-size: 1.3rem; line-height: 1.1; filter: grayscale(1); opacity: .7; }
+  .bnav button.on { color: var(--accent); font-weight: 600; }
+  .bnav button.on .i { filter: none; opacity: 1; }
+  #main { padding-bottom: 5.5rem; }
+  .brand small { display: none; }
+}
+@media print { .bnav, .subnav { display: none !important; } }
+.subnav .seg { display: flex; }
+.subnav .seg button { flex: 1; white-space: nowrap; }
+.ex-bar label.inline { width: auto; justify-content: flex-start; margin: 0; }
+.ex-bar input[type=checkbox] { width: auto !important; min-width: 0 !important; flex: none; }
+.subnav .seg { max-width: 460px; margin: 0 auto; }
+/* διδαχθείσα ύλη */
+.syl-bar { display: inline-block; flex: 1; min-width: 80px; height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; vertical-align: middle; }
+.syl-bar > span { display: block; height: 100%; background: var(--accent); }
+.syl-list { display: flex; flex-direction: column; gap: .5rem; }
+.syl-t { display: flex; flex-direction: column; align-items: stretch; gap: .25rem; text-align: left; width: 100%; background: none; border: 1px solid var(--line); border-radius: 10px; padding: .6rem .75rem; color: inherit; }
+.syl-chs details { border-bottom: 1px solid var(--line); padding: .4rem 0; }
+.syl-chs summary { cursor: pointer; }
+.syl-i { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .3rem 0; }
+.syl-i label.inline { display: flex; gap: .5rem; align-items: flex-start; margin: 0; }
+.syl-i input[type=checkbox] { width: auto !important; flex: none; margin-top: .2rem; }
+.syl-i.done { color: var(--muted); }
+.syl-i.next { font-weight: 600; }
+.syl-save { position: sticky; bottom: 4.6rem; padding: .5rem 1rem; text-align: center; }
+.syl-save button { width: 100%; max-width: 420px; }
+@media (min-width: 801px) { .syl-save { bottom: .5rem; } }
+.hours .hbtns { display: flex; flex-direction: column; gap: .3rem; align-items: stretch; }
+.hours .sylb { padding: .25rem .5rem; font-size: .85rem; }
+/* υπόλοιπο ωρών */
+.hl-big { font-size: 1.3rem; }
+.hl-t { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.hl-t th, .hl-t td { padding: .4rem .3rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.hl-t .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hl-t tfoot td { font-weight: 600; border-bottom: 0; }
+.hl-seg { display: flex; }
+.hl-seg button { flex: 1; white-space: nowrap; }
+/* ωρολόγιο */
+.tt-seg, .tt-days { display: flex; width: 100%; }
+.tt-seg button, .tt-days button { flex: 1; white-space: nowrap; padding-left: .3rem; padding-right: .3rem; }
+.tt-now { background: rgba(242,184,75,.16); padding: .5rem .6rem; border-radius: 8px; }
+.tt-day { list-style: none; padding: 0; margin: 0; }
+.tt-day li { display: flex; gap: .7rem; padding: .5rem .3rem; border-bottom: 1px solid var(--line); }
+.tt-day li.now { background: rgba(242,184,75,.18); border-radius: 8px; }
+.tt-day li.empty .hn { opacity: .55; }
+.tt-day .hn { min-width: 3.3rem; display: flex; flex-direction: column; font-weight: 600; }
+.tt-day .hn small { font-weight: 400; color: var(--muted); font-size: .7rem; }
+.tt-day hr, .tt-week hr { border: 0; border-top: 1px dashed var(--line); margin: .25rem 0; }
+.tt-week { border-collapse: collapse; font-size: .72rem; width: 100%; min-width: 520px; }
+.tt-week th, .tt-week td { border: 1px solid var(--line); padding: .3rem; vertical-align: top; }
+.tt-week td.now, .tt-week th.tod { background: rgba(242,184,75,.18); }
+/* νέα έκδοση */
+.upd { position: fixed; left: .75rem; right: .75rem; bottom: 1rem; z-index: 5; display: flex; gap: .75rem; align-items: center; justify-content: space-between; background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: .6rem .8rem; }
+@media (max-width: 800px) { .upd { bottom: 5rem; } }
+@media print { .upd { display: none !important; } }
+
+/* εικονίδια γραμμής (μονόχρωμα, παίρνουν το χρώμα του κειμένου) */
+.ico { width: 1.15em; height: 1.15em; vertical-align: -.22em; flex: none; }
+.tabs button .ico, .seg button .ico { margin-right: .35rem; }
+#lock .ico { width: 20px; height: 20px; vertical-align: middle; }
+.bnav button .i { filter: none; opacity: 1; display: flex; }
+.bnav button .ico { width: 24px; height: 24px; }
+.bnav button.on { color: var(--accent); font-weight: 600; background: none; }
+.more-i .i { display: flex; color: var(--muted); }
+.more-i .ico { width: 22px; height: 22px; }
+
+/* Κινητό: «κέλυφος εφαρμογής». Η σελίδα δεν κυλάει· κυλάει μόνο το μεσαίο τμήμα (#main),
+   οπότε η κεφαλίδα και η κάτω μπάρα δεν κουνιούνται (ούτε από τη γραμμή διευθύνσεων ούτε από το «λάστιχο»). */
+@media screen and (max-width: 800px) {
+  html:has(#app > .bnav), body:has(#app > .bnav) { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  #app:has(> .bnav) { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  body:has(#app > .bnav) { background: var(--card); }
+  #app:has(> .bnav) > #main { background: var(--bg); }
+  #app:has(> .bnav) > .bnav { padding-bottom: max(.25rem, calc(env(safe-area-inset-bottom) - 14px)); }
+  #app:has(> .bnav) > * { flex: none; }
+  #app:has(> .bnav) > .top { position: relative; }
+  #app:has(> .bnav) > #main { flex: 1 1 auto; min-height: 0; width: 100%; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 1.5rem; }
+  #app:has(> .bnav) > .bnav { position: static; }
+  #app:has(> .bnav) .syl-save { bottom: .3rem; }
+}
+.bnav .ico, .more-i .ico { display: block; }
+.bnav button { -webkit-tap-highlight-color: transparent; }
+
+/* «Οι ώρες μου»: ο τίτλος του μαθήματος αναδιπλώνεται και δεν περνά κάτω από τα κουμπιά */
+.hours .hs { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hours .hn, .hours .hbtns { flex: none; }
+.hours .sylb .ico { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
+
+/* Βαθμοί: κλειστές καρτέλες (Β΄ τετράμηνο, Γραπτά) */
+.seg.gtabs button { white-space: normal; line-height: 1.2; }
+.seg button:disabled { opacity: .5; cursor: not-allowed; }
+.seg button:disabled .ico { width: .95em; height: .95em; margin-right: .25rem; }
+
+/* Βαθμοί: καρτέλες και «Αποστολή» στην ίδια γραμμή· κάτω «Αρχείο για myschool» αριστερά, «Κατάσταση» δεξιά */
+.row.between { justify-content: space-between; align-items: center; }
+.gfoot { margin-top: .75rem; }
+.gfoot #prn { margin-left: auto; }
+.row.between > .seg.gtabs + button { flex: none; }
+
+/* ψηφιακή υπογραφή στο χαρτί */
+.dsig { margin-top: .7cm; padding: .25cm .35cm; border: 1px solid #888; border-radius: 4px; font-size: 8.5pt; line-height: 1.45; color: #111; break-inside: avoid; page-break-inside: avoid; }
+.dsig .dsig-t { font-weight: 700; font-size: 9.5pt; }
+.dsig .mono { font-family: ui-monospace, Consolas, monospace; letter-spacing: .5px; }
+.dsig .dsig-n { color: #555; font-size: 7.5pt; margin-top: 2px; }
+.lvpage .dsig { margin-top: .45cm; padding: .18cm .25cm; font-size: 7.5pt; }
+.lvpage .dsig .dsig-t { font-size: 8.5pt; }
+.lvpage .dsig .dsig-n { font-size: 6.5pt; }
+
+/* εισερχόμενες αιτήσεις / βαθμολογίες: κείμενο αριστερά, κουμπί δεξιά (στο κινητό από κάτω) */
+.lv-in { display: flex; flex-wrap: wrap; gap: .4rem .75rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.lv-in:last-child { border-bottom: 0; }
+.lv-in .grow { flex: 1 1 14rem; min-width: 0; }
+.lv-in > button { margin-left: auto; }
+
+/* εξαιρέσεις της ώρας στο απουσιολόγιο (π.χ. με τον γυμναστή) */
+.roll .st .exl { display: block; font-size: 12px; font-style: italic; font-weight: 500; opacity: .9; margin-top: 2px; white-space: normal; }
+.exn { background: rgba(46,125,80,.12); border-radius: 8px; padding: 8px 10px; }
+
+/* «Είναι με…» και συναντήσεις στη Διεύθυνση (5/12/2026) */
+.roll .wbtn { display: none; margin: .25rem 0 .15rem 2.3rem; padding: .3rem .8rem; font-size: .85rem; min-height: 0; }
+.roll li.isabs .wbtn { display: inline-block; }
+.roll .st .exl.ok { color: var(--ok); font-style: normal; font-weight: 600; }
+.roll .st .exl.no { opacity: .7; }
+dialog.wdlg { padding: 1rem; }
+dialog.wdlg h3 { margin: 0 0 .4rem; }
+dialog.wdlg input, dialog.wdlg select { width: 100%; box-sizing: border-box; margin: .3rem 0; }
+.wasks li { margin: 0 0 .9rem; }
+.wasks .row { margin-top: .35rem; }
+
+/* επιλογή μαθήματος: λίστα στο κινητό, κουμπιά στον υπολογιστή (5/12/2026) */
+.cp-sel { display: none; margin: 0 0 .8rem; }
+.cp-sel select { width: 100%; font-size: 1rem; min-height: 44px; }
+@media (max-width: 800px) { .cp-sel { display: block; } .cp-chips { display: none; } }
