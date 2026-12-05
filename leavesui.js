@@ -104,6 +104,7 @@ function newReq(ctx, lv) {
     x += `<tr><th>Εγκρίνει</th><td>${h(t.approver)}</td></tr>`;
     x += `<tr><th>Δικαιολογητικά</th><td>Αίτηση (τυπώνεται από εδώ)${t.docs.map(d => '<br>+ ' + h(d)).join('')}${t.school_docs.length ? `<br><span class="muted">Το σχολείο ετοιμάζει: ${t.school_docs.map(h).join(', ')}</span>` : ''}</td></tr>`;
     if (t.notes.length) x += `<tr><th>Προσοχή</th><td>${t.notes.map(h).join('<br>')}</td></tr>`;
+    if (t.law) x += `<tr><th>Νομοθεσία</th><td class="small">${h(t.law)}</td></tr>`;
     if (t.page) x += `<tr><th>Οδηγός</th><td class="muted">Εγχειρίδιο αδειών, σελ. ${t.page}</td></tr>`;
     $('#lvInfo').innerHTML = x + '</table>';
     $('#lvAtt').innerHTML = t.docs.length ? t.docs.map(d => `<label class="inline"><input type="checkbox" name="att" value="${h(d)}" checked> ${h(d)}</label><br>`).join('') : '<span class="muted small">Δεν απαιτούνται άλλα έγγραφα.</span>';
